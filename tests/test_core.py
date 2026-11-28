@@ -210,8 +210,10 @@ def test_encryption_keeps_password_off_command_line(tmp_path):
     manager, seen = make_security(tmp_path, True)
     manager.ensure_encrypted("rclone")
     password = manager.password()
-    assert password not in " ".join(map(str, seen[0][0]))
-    assert seen[0][1]["env"]["DRIVENEST_NEW_PASS"] == password
+    # Windows also runs permission commands, so select the encryption call by name.
+    command, options = next(x for x in seen if "encryption" in x[0])
+    assert password not in " ".join(map(str, command))
+    assert options["env"]["DRIVENEST_NEW_PASS"] == password
     assert manager.environment()["RCLONE_CONFIG_PASS"] == password
 
 
