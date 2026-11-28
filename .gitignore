@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+dist/
+dist-installer/
+dependencies/stage/
+dependencies/rclone/rclone.exe
+*.sqlite3
+*.log
+THIRD_PARTY_LICENSES/Rclone.txt
+THIRD_PARTY_LICENSES/WinFsp.txt
+THIRD_PARTY_LICENSES/Python.txt

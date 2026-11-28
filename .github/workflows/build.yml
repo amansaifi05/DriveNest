@@ -1,0 +1,32 @@
+name: build-windows
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Inno Setup
+        run: choco upgrade innosetup -y --no-progress
+      - name: Test, package and build the installer
+        shell: powershell
+        run: .\scripts\build_windows.ps1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DriveNestSetup
+          path: dist-installer/DriveNestSetup.exe
+      - name: Install WinFsp for the real mount test
+        shell: powershell
+        run: |
+          $p = Start-Process msiexec.exe -ArgumentList '/i dependencies\stage\winfsp-x64.msi /qn /norestart' -Wait -PassThru
+          if ($p.ExitCode -notin 0, 3010) { throw "WinFsp install failed: $($p.ExitCode)" }
+      - name: Real rclone, encryption and drive mount test
+        run: .\.venv\Scripts\python.exe -m pytest -v tests/test_windows_integration.py
+        env:
+          DRIVENEST_INTEGRATION: "1"

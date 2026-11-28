@@ -1,0 +1,269 @@
+import logging
+import os
+import threading
+
+from PySide6.QtCore import QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QStyle, QSystemTrayIcon
+
+from app import __version__
+from app.core import winfsp
+from app.core.cloud_manager import CloudManager
+from app.core.config_manager import ConfigManager
+from app.core.mount_manager import MountManager
+from app.core.process_manager import ProcessManager
+from app.core.rclone_manager import RcloneManager
+from app.core.security_manager import SecurityManager
+from app.core.startup import set_startup
+from app.core.update_manager import UpdateManager
+from app.models.mount import MountState
+from app.ui.account_dialog import AddAccountDialog, ImportRemoteDialog, edit_account
+from app.ui.dashboard import Dashboard
+from app.ui.settings import SettingsDialog
+from app.ui.styles import STYLE
+from app.utils.paths import logs_root
+
+log = logging.getLogger(__name__)
+
+
+class MainWindow(QMainWindow):
+    update_result = Signal(str)
+
+    def __init__(self, selftest: bool = False):
+        super().__init__()
+        self.selftest = selftest
+        self.config = ConfigManager()
+        self.security = SecurityManager()
+        self.processes = ProcessManager()
+        self.rclone = RcloneManager(self.security)
+        self.mounts = MountManager(self.rclone, self.processes)
+        self.cloud = CloudManager(self.config, self.rclone, self.processes)
+        self.security_error = ""
+        self.setWindowTitle("DriveNest")
+        self.resize(1000, 620)
+        self.setStyleSheet(STYLE)
+        self.view = Dashboard()
+        self.setCentralWidget(self.view)
+        self.view.action.connect(self.dispatch)
+        self.update_result.connect(lambda text: QMessageBox.information(self, "Updates", text))
+        self.tray = self._make_tray()
+        self.refresh()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(1000)
+        if not selftest:
+            QTimer.singleShot(300, self.startup_tasks)
+
+    # ----- startup and tray -----
+    def _make_tray(self):
+        if self.selftest or not QSystemTrayIcon.isSystemTrayAvailable():
+            return None
+        icon = QApplication.windowIcon()
+        if icon.isNull():
+            icon = self.style().standardIcon(QStyle.SP_DriveNetIcon)
+        tray = QSystemTrayIcon(icon, self)
+        tray.setToolTip("DriveNest")
+        menu = QMenu(self)
+        menu.addAction("Open DriveNest", self.show_window)
+        menu.addAction("Quit", self.quit_app)
+        tray.setContextMenu(menu)
+        tray.activated.connect(lambda reason: reason == QSystemTrayIcon.Trigger and self.show_window())
+        tray.show()
+        return tray
+
+    def show_window(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def startup_tasks(self):
+        self.protect_config()
+        accounts = self.config.accounts()
+        for account in accounts:
+            if account.auto_mount:
+                try:
+                    self.mounts.mount(account)
+                except Exception as e:
+                    log.exception("Auto-mount failed for %s", account.remote)
+                    self.notify(f"{account.label}: {e}", warning=True)
+        self.refresh()
+        if not accounts and self.isVisible():
+            self.dispatch("add")
+
+    def protect_config(self) -> bool:
+        if os.name != "nt" or not self.rclone.exe.exists():
+            return True
+        try:
+            self.security.ensure_encrypted(self.rclone.exe)
+            self.security_error = ""
+            return True
+        except Exception as e:
+            log.exception("Config encryption failed")
+            self.security_error = str(e)
+            self.notify("Saved sign-ins could not be encrypted.", warning=True)
+            return False
+        finally:
+            self.refresh()
+
+    def notify(self, message: str, warning: bool = False):
+        self.statusBar().showMessage(message, 15000)
+        if self.tray:
+            icon = QSystemTrayIcon.Warning if warning else QSystemTrayIcon.Information
+            self.tray.showMessage("DriveNest", message, icon, 6000)
+
+    # ----- state -----
+    def tick(self):
+        events = self.mounts.tick()
+        for kind, message in events:
+            self.notify(message, warning=kind != "mounted")
+        self.refresh()
+
+    def refresh(self):
+        encryption = ("Failed" if self.security_error else
+                      "On" if self.security.is_encrypted() else "Not yet enabled")
+        self.view.set_status(self.rclone.exe.exists(), winfsp.installed(), encryption, self.security_error)
+        self.view.set_rows([(a, self.mounts.state(a.remote), self.mounts.error(a.remote))
+                            for a in self.config.accounts()])
+
+    def dispatch(self, name: str):
+        handlers = {"add": self.add_account, "import": self.import_remote, "console": self.console,
+                    "mount": self.mount_selected, "unmount": self.unmount_selected, "open": self.open_drive,
+                    "edit": self.edit_selected, "remove": self.remove_selected,
+                    "settings": self.settings, "updates": self.check_updates,
+                    "logs": lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(logs_root()))),
+                    "about": self.about, "quit": self.quit_app}
+        try:
+            handlers[name]()
+        except Exception as e:
+            log.exception("Action %s failed", name)
+            QMessageBox.critical(self, "DriveNest", str(e))
+        self.refresh()
+
+    def selected(self):
+        account_id = self.view.selected_id()
+        account = next((a for a in self.config.accounts() if a.id == account_id), None)
+        if not account:
+            QMessageBox.information(self, "DriveNest", "Select an account first.")
+        return account
+
+    def confirm_stop(self, remotes=None) -> bool:
+        problems = self.mounts.unsafe_to_stop(remotes)
+        if not problems:
+            return True
+        text = ("Disconnecting now may leave changes that have not reached the cloud:\n\n"
+                + "\n".join(problems)
+                + "\n\nAlso close any files that are open on the drive.\nDisconnect anyway?")
+        return QMessageBox.warning(self, "Uploads may be unfinished", text,
+                                   QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
+    # ----- actions -----
+    def add_account(self):
+        self.rclone.require()
+        if not self.protect_config():
+            answer = QMessageBox.warning(self, "Encryption failed",
+                                         "New sign-ins would be saved without encryption.\n\n"
+                                         f"{self.security_error}\n\nContinue anyway?",
+                                         QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+        dialog = AddAccountDialog(self.cloud, self.config, self)
+        if dialog.exec() and dialog.account and dialog.account.auto_mount:
+            self.mounts.mount(dialog.account)
+
+    def import_remote(self):
+        remotes = self.cloud.unimported_remotes()
+        if not remotes:
+            QMessageBox.information(self, "Import", "No unused rclone remotes found.")
+            return
+        ImportRemoteDialog(remotes, self.config, self).exec()
+
+    def console(self):
+        self.protect_config()
+        self.rclone.open_console()
+        QMessageBox.information(self, "Advanced setup", "Finish the setup in the console window, "
+                                "quit it, then choose Import remote.")
+
+    def mount_selected(self):
+        if account := self.selected():
+            self.mounts.mount(account)
+
+    def unmount_selected(self):
+        if (account := self.selected()) and self.confirm_stop([account.remote]):
+            self.mounts.unmount(account.remote)
+
+    def open_drive(self):
+        if account := self.selected():
+            if self.mounts.state(account.remote) != MountState.MOUNTED:
+                raise RuntimeError("Mount the drive first.")
+            QDesktopServices.openUrl(QUrl.fromLocalFile(f"{account.letter}:\\"))
+
+    def edit_selected(self):
+        if account := self.selected():
+            if self.mounts.active(account.remote):
+                raise RuntimeError("Unmount the drive before changing its settings.")
+            self.mounts.unmount(account.remote)
+            edit_account(account, self.config, self)
+
+    def remove_selected(self):
+        account = self.selected()
+        if not account:
+            return
+        box = QMessageBox(QMessageBox.Question, "Remove account",
+                          f"Remove {account.label}? Your cloud files are not deleted.", parent=self)
+        keep = box.addButton("Remove, keep sign-in", QMessageBox.AcceptRole)
+        forget = box.addButton("Remove and forget sign-in", QMessageBox.DestructiveRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        if box.clickedButton() not in (keep, forget) or not self.confirm_stop([account.remote]):
+            return
+        self.mounts.unmount(account.remote)
+        self.cloud.remove(account, delete_credentials=box.clickedButton() is forget)
+
+    def settings(self):
+        dialog = SettingsDialog(self.config, self)
+        if dialog.exec():
+            enabled, repository = dialog.values()
+            set_startup(enabled)
+            self.config.set("startup", "1" if enabled else "0")
+            self.config.set("update_repository", repository)
+
+    def check_updates(self):
+        repository = self.config.get("update_repository")
+
+        def work():
+            try:
+                manager = UpdateManager(__version__, repository)
+                messages = manager.check(self.rclone.version())
+                text = "\n\n".join(messages) or "No newer version found."
+            except Exception as e:
+                text = f"Could not check for updates: {e}"
+            self.update_result.emit(text)
+
+        self.notify("Checking for updates...")
+        threading.Thread(target=work, daemon=True).start()
+
+    def about(self):
+        QMessageBox.about(self, "About DriveNest", (
+            f"<b>DriveNest {__version__}</b><br>A home for all your cloud storage and drives<br>Open source, GPL-3.0-or-later.<br><br>"
+            "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos<br>"
+            "<a href='https://github.com/winfsp/winfsp'>https://github.com/winfsp/winfsp</a><br><br>"
+            "Also uses Rclone, Qt/PySide6 and Python. See the THIRD_PARTY_LICENSES folder."))
+
+    # ----- closing -----
+    def closeEvent(self, event):
+        if self.tray:
+            event.ignore()
+            self.hide()
+            self.notify("DriveNest is still running in the tray. Your drives stay connected.")
+        else:
+            event.ignore()
+            self.quit_app()
+
+    def quit_app(self):
+        if not self.confirm_stop():
+            return
+        self.timer.stop()
+        self.mounts.stop_all()
+        if self.tray:
+            self.tray.hide()
+        QApplication.quit()

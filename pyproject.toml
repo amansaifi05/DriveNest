@@ -1,0 +1,10 @@
+[project]
+name="drivenest"
+version="0.2.0"
+description="DriveNest - a home for all your cloud storage and drives"
+requires-python=">=3.11"
+license={file="LICENSE"}
+
+[tool.pytest.ini_options]
+testpaths=["tests"]
+pythonpath=["."]
