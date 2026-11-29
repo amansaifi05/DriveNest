@@ -307,3 +307,9 @@ def test_volume_name_is_readable():
     from app.core.rclone_manager import volume_name
     assert volume_name(account(label="My Photos: 2026/<x>")) == "My Photos 2026x"
     assert volume_name(account(label="///")) == "DriveNest"
+
+
+def test_every_source_file_compiles():
+    from pathlib import Path
+    for path in Path("app").rglob("*.py"):
+        compile(path.read_text(encoding="utf-8"), str(path), "exec")
