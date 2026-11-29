@@ -52,9 +52,20 @@ Invoke-WebRequest "https://raw.githubusercontent.com/winfsp/winfsp/$($release.ta
 $base = (& $Py -c "import sys; print(sys.base_prefix)").Trim()
 Copy-Item "$base\LICENSE.txt" THIRD_PARTY_LICENSES\Python.txt
 
+# DriveNest's own Google client ID, if provided (GitHub secrets or local environment variables).
+$oauth = @()
+Remove-Item resources\oauth -Recurse -Force -ErrorAction SilentlyContinue
+if ($env:DRIVENEST_GOOGLE_CLIENT_ID -and $env:DRIVENEST_GOOGLE_CLIENT_SECRET) {
+  New-Item -ItemType Directory -Force resources\oauth | Out-Null
+  @{ client_id = $env:DRIVENEST_GOOGLE_CLIENT_ID; client_secret = $env:DRIVENEST_GOOGLE_CLIENT_SECRET } |
+    ConvertTo-Json | Set-Content resources\oauth\google.json -Encoding ascii
+  $oauth = @("--add-data", "resources\oauth;resources\oauth")
+  Write-Host "Google client ID: included"
+} else { Write-Host "Google client ID: NOT included (rclone's shared ID will be offered)" }
+
 foreach ($d in "build", "dist") { if (Test-Path $d) { Remove-Item $d -Recurse -Force } }
 & $Py -m PyInstaller --noconfirm --clean --windowed --onedir --name DriveNest --paths . `
-  --icon resources\icons\drivenest.ico --add-data "resources\icons;resources\icons" app\main.py
+  --icon resources\icons\drivenest.ico --add-data "resources\icons;resources\icons" @oauth app\main.py
 Check "PyInstaller"
 New-Item -ItemType Directory -Force dist\DriveNest\dependencies\rclone | Out-Null
 Copy-Item dependencies\rclone\rclone.exe dist\DriveNest\dependencies\rclone\ -Force

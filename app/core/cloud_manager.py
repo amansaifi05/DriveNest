@@ -3,9 +3,11 @@
 Passwords and keys are sent in the request body to a private localhost process,
 so they never appear on a command line or in DriveNest's logs.
 """
+import secrets
 import time
 from dataclasses import dataclass
 
+from app.core import google_client
 from app.core.process_manager import RcError
 from app.models.account import valid_remote_name
 
@@ -76,6 +78,8 @@ class SetupSession:
             # config/create would silently overwrite it.
             raise ValueError(f"An rclone remote named '{self.name}' already exists. Choose another ID.")
         parameters = dict(self.provider.parameters)
+        if self.provider.type == "drive":
+            parameters.update(google_client.parameters())
         parameters.update({k: v for k, v in self.values.items() if v})
         self.created = True
         return self._send("config/create", {
@@ -121,12 +125,22 @@ class SetupSession:
             self.process.popen.kill()
 
 
+def new_remote_id(provider_type: str) -> str:
+    """Never reused, so one account can never inherit another account's cached files."""
+    return f"{provider_type}_{secrets.token_hex(5)}"
+
+
 class CloudManager:
     def __init__(self, config, rclone, processes):
         self.config, self.rclone, self.processes = config, rclone, processes
 
     def new_session(self, name, provider, values) -> SetupSession:
         return SetupSession(self.rclone, self.processes, name, provider, values)
+
+    def check(self, remote: str) -> None:
+        """Raise unless the cloud account answers. Blocks; call off the GUI thread."""
+        self.rclone.run("lsd", f"{remote}:", "--max-depth", "1", "--retries", "1",
+                        "--low-level-retries", "2", "--contimeout", "15s", timeout=60)
 
     def unimported_remotes(self) -> list[str]:
         known = {a.remote for a in self.config.accounts()}

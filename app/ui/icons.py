@@ -1,0 +1,34 @@
+"""Original drive artwork drawn in code (no third-party logos)."""
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
+
+COLORS = {"Google Drive": "#2f855a", "Microsoft OneDrive": "#2563eb", "Dropbox": "#4f46e5",
+          "Box": "#0e7490", "Amazon S3": "#c2410c", "MEGA": "#be123c", "WebDAV": "#7c3aed"}
+
+
+def drive_pixmap(provider: str, letter: str = "", size: int = 56) -> QPixmap:
+    pixmap = QPixmap(size * 2, size * 2)
+    pixmap.setDevicePixelRatio(2)
+    pixmap.fill(Qt.transparent)
+    p = QPainter(pixmap)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(size / 56, size / 56)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(COLORS.get(provider, "#475569")))
+    p.drawRoundedRect(QRectF(0, 0, 56, 56), 14, 14)
+    p.setBrush(QColor("white"))
+    # A small cloud above a disk with the drive letter.
+    for x, y, d in ((13, 14, 15), (21, 7, 20), (32, 15, 13)):
+        p.drawEllipse(QRectF(x, y, d, d))
+    p.drawRoundedRect(QRectF(17, 19, 25, 10), 5, 5)
+    p.drawRoundedRect(QRectF(8, 33, 40, 16), 4, 4)
+    p.setBrush(QColor("#22c55e"))
+    p.drawEllipse(QRectF(39, 39, 4, 4))
+    p.setPen(QColor("#172033"))
+    font = QFont("Segoe UI")
+    font.setPixelSize(12)
+    font.setBold(True)
+    p.setFont(font)
+    p.drawText(QRectF(11, 33, 26, 16), Qt.AlignVCenter | Qt.AlignLeft, f"{letter}:" if letter else "")
+    p.end()
+    return pixmap

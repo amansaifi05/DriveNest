@@ -17,6 +17,18 @@ jobs:
         run: .\scripts\build_windows.ps1
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          DRIVENEST_GOOGLE_CLIENT_ID: ${{ secrets.DRIVENEST_GOOGLE_CLIENT_ID }}
+          DRIVENEST_GOOGLE_CLIENT_SECRET: ${{ secrets.DRIVENEST_GOOGLE_CLIENT_SECRET }}
+      - name: Draw a preview of the window
+        shell: powershell
+        run: |
+          $env:APPDATA = "$env:RUNNER_TEMP\preview"; $env:LOCALAPPDATA = "$env:RUNNER_TEMP\preview"
+          $p = Start-Process dist\DriveNest\DriveNest.exe -ArgumentList '--screenshot', "$pwd\preview.png" -PassThru
+          if (-not $p.WaitForExit(60000) -or -not (Test-Path preview.png)) { throw "Preview failed." }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-preview
+          path: preview.png
       - uses: actions/upload-artifact@v4
         with:
           name: DriveNestSetup

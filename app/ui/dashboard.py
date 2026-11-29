@@ -1,73 +1,163 @@
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+
+from app.models.mount import MountState
+from app.ui.icons import drive_pixmap
+from app.ui.styles import badge_style
+
+CLOUD = {"checking": ("Checking cloud...", "wait"), "connected": ("● Connected", "good"),
+         "disconnected": ("● Disconnected", "bad")}
+DRIVE = {MountState.STOPPED: ("Unmounted", "off"), MountState.STARTING: ("Mounting...", "wait"),
+         MountState.MOUNTED: ("Mounted", "good"), MountState.RETRYING: ("Retrying...", "wait"),
+         MountState.FAILED: ("Mount failed", "bad")}
+
+
+def label(text="", name=""):
+    widget = QLabel(text)
+    widget.setObjectName(name)
+    widget.setTextFormat(Qt.PlainText)
+    return widget
+
+
+def button(text, on_click, name=""):
+    widget = QPushButton(text)
+    widget.setObjectName(name)
+    widget.setCursor(Qt.PointingHandCursor)
+    widget.clicked.connect(lambda _=False: on_click())
+    return widget
+
+
+class Card(QFrame):
+    """One account: picture, details, both statuses and its own buttons."""
+
+    def __init__(self, account_id, emit):
+        super().__init__()
+        self.setObjectName("card")
+        self.mounted_action = "mount"
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(18, 14, 18, 14)
+        top = QHBoxLayout()
+        self.picture = QLabel()
+        top.addWidget(self.picture)
+        names = QVBoxLayout()
+        self.name, self.details = label(name="name"), label(name="muted")
+        names.addWidget(self.name)
+        names.addWidget(self.details)
+        top.addLayout(names, 1)
+        self.cloud, self.drive = QLabel(), QLabel()
+        top.addWidget(self.cloud)
+        top.addWidget(self.drive)
+        outer.addLayout(top)
+        self.error = label(name="muted")
+        self.error.setWordWrap(True)
+        outer.addWidget(self.error)
+        row = QHBoxLayout()
+        row.addStretch()
+        self.toggle = button("Mount", lambda: emit(self.mounted_action, account_id), "primary")
+        self.open = button("Open drive", lambda: emit("open", account_id))
+        self.edit = button("Edit", lambda: emit("edit", account_id))
+        for widget in (self.toggle, self.open, button("Check connection", lambda: emit("check", account_id)),
+                       self.edit, button("Remove", lambda: emit("remove", account_id), "danger")):
+            row.addWidget(widget)
+        outer.addLayout(row)
+
+    def show_account(self, a, state, error, cloud, cloud_error):
+        key = (a.provider, a.letter)
+        if getattr(self, "key", None) != key:
+            self.key = key
+            self.picture.setPixmap(drive_pixmap(a.provider, a.letter))
+        self.name.setText(a.label)
+        cache = "no cache" if a.cache_mode == "off" else f"{a.cache_mode} cache, {a.cache_max_gb} GB"
+        auto = "auto-mount on" if a.auto_mount else "auto-mount off"
+        self.details.setText(f"{a.provider}  ·  Drive {a.letter}:  ·  {cache}  ·  {auto}")
+        for widget, (text, kind) in ((self.cloud, CLOUD[cloud]), (self.drive, DRIVE[state])):
+            if widget.text() != text:
+                widget.setText(text)
+                widget.setStyleSheet(badge_style(kind))
+        message = error or cloud_error
+        self.error.setText(message[-300:])
+        self.error.setToolTip(message)
+        self.error.setVisible(bool(message))
+        busy = state in (MountState.STARTING, MountState.RETRYING)
+        mounted = state == MountState.MOUNTED
+        self.mounted_action = "unmount" if mounted or busy else "mount"
+        self.toggle.setText("Unmount" if mounted else "Cancel" if busy else "Mount")
+        self.open.setEnabled(mounted)
+        self.edit.setEnabled(not (mounted or busy))
 
 
 class Dashboard(QWidget):
-    action = Signal(str)
+    action = Signal(str, int)
 
     def __init__(self):
         super().__init__()
-        layout = QVBoxLayout(self)
-        title = QLabel("DriveNest")
-        title.setObjectName("title")
-        layout.addWidget(title)
-        layout.addWidget(QLabel("A home for all your cloud storage and drives"))
-        layout.addLayout(self._buttons([("Add cloud account", "add"), ("Import remote", "import"),
-                                        ("Advanced setup", "console")]))
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["Account", "Provider", "Drive", "Cache", "Auto-mount", "Status"])
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        layout.addWidget(self.table, 1)
-        layout.addLayout(self._buttons([("Mount", "mount"), ("Unmount", "unmount"), ("Open drive", "open"),
-                                        ("Edit", "edit"), ("Remove", "remove")]))
-        layout.addLayout(self._buttons([("Settings", "settings"), ("Check for updates", "updates"),
-                                        ("Open logs", "logs"), ("About", "about"), ("Quit", "quit")]))
+        self.cards = {}
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(210)
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(12, 18, 12, 14)
+        logo = QLabel()
+        logo.setPixmap(drive_pixmap("Microsoft OneDrive", "", 44))
+        side.addWidget(logo)
+        side.addWidget(label("DriveNest", "brand"))
+        side.addSpacing(18)
+        for text, name in (("Import remote", "import"), ("Advanced setup", "console"),
+                           ("Settings", "settings"), ("Check for updates", "updates"),
+                           ("Open logs", "logs"), ("About", "about")):
+            side.addWidget(button(text, lambda n=name: self.action.emit(n, 0)))
+        side.addStretch()
+        side.addWidget(button("Quit", lambda: self.action.emit("quit", 0)))
+        root.addWidget(sidebar)
 
-    def _buttons(self, items):
-        row = QHBoxLayout()
-        for text, name in items:
-            button = QPushButton(text)
-            button.clicked.connect(lambda _=False, n=name: self.action.emit(n))
-            row.addWidget(button)
-        row.addStretch()
-        return row
+        content = QWidget()
+        content.setObjectName("content")
+        body = QVBoxLayout(content)
+        body.setContentsMargins(24, 20, 24, 16)
+        header = QHBoxLayout()
+        titles = QVBoxLayout()
+        titles.addWidget(label("My cloud drives", "title"))
+        titles.addWidget(label("A home for all your cloud storage and drives", "muted"))
+        header.addLayout(titles, 1)
+        header.addWidget(button("+  Add cloud account", lambda: self.action.emit("add", 0), "primary"))
+        body.addLayout(header)
+        self.status = label(name="muted")
+        self.status.setWordWrap(True)
+        body.addWidget(self.status)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        holder = QWidget()
+        holder.setObjectName("cards")
+        self.list = QVBoxLayout(holder)
+        self.list.setContentsMargins(0, 6, 0, 0)
+        self.list.setSpacing(12)
+        self.empty = label("No drives yet. Click “Add cloud account” to connect one.", "muted")
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.list.addWidget(self.empty)
+        self.list.addStretch()
+        scroll.setWidget(holder)
+        body.addWidget(scroll, 1)
+        root.addWidget(content, 1)
 
     def set_status(self, rclone: bool, winfsp: bool, encryption: str, detail: str):
-        self.status.setText(f"Rclone: {'Found' if rclone else 'Missing'}    |    "
-                            f"WinFsp: {'Installed' if winfsp else 'Missing'}    |    "
+        self.status.setText(f"Rclone: {'Found' if rclone else 'Missing'}   ·   "
+                            f"WinFsp: {'Installed' if winfsp else 'Missing'}   ·   "
                             f"Sign-in encryption: {encryption}")
         self.status.setToolTip(detail)
 
-    def selected_id(self):
-        row = self.table.currentRow()
-        if row < 0 or not self.table.selectionModel().hasSelection():
-            return None
-        return self.table.item(row, 0).data(Qt.UserRole)
-
     def set_rows(self, rows):
-        """Update cells in place so the selection survives the once-a-second refresh."""
-        ids = [a.id for a, _, _ in rows]
-        current = [self.table.item(r, 0).data(Qt.UserRole) for r in range(self.table.rowCount())]
-        if ids != current:
-            self.table.clearContents()
-            self.table.setRowCount(len(rows))
-        for r, (a, state, error) in enumerate(rows):
-            values = [a.label, a.provider, f"{a.letter}:", f"{a.cache_mode} ({a.cache_max_gb} GB)"
-                      if a.cache_mode != "off" else "off", "Yes" if a.auto_mount else "No", state.value]
-            for c, value in enumerate(values):
-                item = self.table.item(r, c)
-                if item is None:
-                    item = QTableWidgetItem()
-                    self.table.setItem(r, c, item)
-                item.setText(value)
-                item.setToolTip(error)
-            self.table.item(r, 0).setData(Qt.UserRole, a.id)
+        """Update cards in place; rows are (account, state, error, cloud, cloud_error)."""
+        ids = [r[0].id for r in rows]
+        if ids != list(self.cards):
+            for card in self.cards.values():
+                card.hide()
+                card.deleteLater()
+            self.cards = {i: Card(i, self.action.emit) for i in ids}
+            for position, card in enumerate(self.cards.values()):
+                self.list.insertWidget(position, card)
+        self.empty.setVisible(not rows)
+        for row in rows:
+            self.cards[row[0].id].show_account(*row)

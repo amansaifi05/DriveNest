@@ -4,8 +4,10 @@ from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QInputDialog,
                                QLabel, QLineEdit, QMessageBox, QProgressBar, QSpinBox, QVBoxLayout, QWidget)
 
-from app.core.cloud_manager import PROVIDERS
-from app.models.account import CACHE_MODES, DRIVE_LETTERS, Account
+from app.core import google_client
+from app.core.cloud_manager import PROVIDERS, new_remote_id
+from app.core.drives import best_letter, free_letters
+from app.models.account import CACHE_MODES, Account
 
 log = logging.getLogger(__name__)
 
@@ -17,10 +19,12 @@ class DriveOptions(QWidget):
         super().__init__()
         form = QFormLayout(self)
         form.setContentsMargins(0, 0, 0, 0)
-        used = {a.letter for a in config.accounts() if not account or a.id != account.id}
+        # Only letters that neither Windows nor another DriveNest account is using.
+        free = free_letters(config.accounts(), account.id if account else None)
         self.letter = QComboBox()
-        self.letter.addItems([f"{x}:" for x in DRIVE_LETTERS if x not in used])
-        preferred = f"{account.letter}:" if account else "G:"
+        self.letter.addItems([f"{x}:" for x in free])
+        keep = account.letter if account and account.letter in free else best_letter(free)
+        preferred = f"{keep}:"
         if self.letter.findText(preferred) >= 0:
             self.letter.setCurrentText(preferred)
         self.cache = QComboBox()
@@ -79,10 +83,8 @@ class AddAccountDialog(QDialog):
         form = QFormLayout(self.top)
         self.provider = QComboBox()
         self.provider.addItems([p.name for p in PROVIDERS])
-        self.remote = QLineEdit("gdrive")
         self.label = QLineEdit("Google Drive")
         form.addRow("Provider", self.provider)
-        form.addRow("Account ID (letters, numbers, - _)", self.remote)
         form.addRow("Display name", self.label)
         layout.addWidget(self.top)
         self.extra = QWidget()
@@ -113,18 +115,23 @@ class AddAccountDialog(QDialog):
                 line.setEchoMode(QLineEdit.Password)
             self.inputs[f.key] = line
             self.extra_form.addRow(f.label, line)
-        short = {"drive": "gdrive"}.get(provider.type, provider.type)
-        used = {a.remote.lower() for a in self.config.accounts()}
-        name, n = short, 2
-        while name in used:
-            name, n = f"{short}{n}", n + 1
-        self.remote.setText(name)
-        self.label.setText(provider.name)
+        names = {x.label for x in self.config.accounts()}
+        name, n = provider.name, 2
+        while name in names:
+            name, n = f"{provider.name} {n}", n + 1
+        self.label.setText(name)
+        hint = "Google, Microsoft, Dropbox and Box sign-in happens in your web browser."
+        if provider.type == "drive":
+            hint += ("\nTo add a different Google account, choose it on the Google page "
+                     "(use \u201cUse another account\u201d).")
+            if not google_client.parameters():
+                hint += "\nThis build has no DriveNest Google client ID yet."
+        self.message.setText(hint)
 
     def connect_account(self):
         try:
             provider = PROVIDERS[self.provider.currentIndex()]
-            self.pending = self.options.build(self.remote.text().strip(), provider.name,
+            self.pending = self.options.build(new_remote_id(provider.type), provider.name,
                                               self.label.text().strip())
             if any(a.letter == self.pending.letter for a in self.config.accounts()):
                 raise ValueError("That drive letter is already assigned.")

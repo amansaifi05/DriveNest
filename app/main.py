@@ -14,10 +14,26 @@ from app.utils.logger import setup_logging
 from app.utils.paths import ensure_dirs, icon_file, local
 
 
+def save_preview(window, path: str) -> None:
+    """Draw the dashboard with sample accounts (used by the build to review the layout)."""
+    from app.models.account import Account
+    from app.models.mount import MountState
+    window.timer.stop()
+    window.view.set_status(True, True, "On", "")
+    window.view.set_rows([
+        (Account("a", "Google Drive", "Personal photos", "G", id=1), MountState.MOUNTED, "", "connected", ""),
+        (Account("b", "Microsoft OneDrive", "Work files", "H", id=2), MountState.STOPPED, "", "connected", ""),
+        (Account("c", "Dropbox", "Old account", "I", id=3), MountState.FAILED,
+         "I: is already used by another drive on this PC.", "disconnected", "")])
+    QApplication.processEvents()
+    window.grab().save(path)
+
+
 def main() -> int:
     ensure_dirs()
     setup_logging()
-    selftest = "--selftest" in sys.argv
+    preview = sys.argv[sys.argv.index("--screenshot") + 1] if "--screenshot" in sys.argv else ""
+    selftest = bool(preview) or "--selftest" in sys.argv
     app = QApplication(sys.argv)
     app.setApplicationName("DriveNest")
     app.setWindowIcon(QIcon(str(icon_file())))
@@ -38,6 +54,8 @@ def main() -> int:
     window = MainWindow(selftest=selftest)
     if "--minimized" not in sys.argv or window.tray is None:
         window.show()
+    if preview:
+        QTimer.singleShot(500, lambda: save_preview(window, preview))
     if selftest:
         QTimer.singleShot(1000, app.quit)
     code = app.exec()

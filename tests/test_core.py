@@ -254,3 +254,36 @@ def test_update_check():
              "https://api.github.com/repos/a/b/releases/latest": '{"tag_name": "v0.3.0"}'}
     assert len(UpdateManager("0.2.0", "a/b", pages.get).check("v1.70.0")) == 2
     assert UpdateManager("0.2.0", "", pages.get).check("v1.80.0") == []
+
+
+def test_free_letters_skip_windows_and_account_drives():
+    from app.core.drives import best_letter, free_letters
+    accounts = [account(letter="H", id=1)]
+    free = free_letters(accounts, in_use={"C", "D", "G"})
+    assert not {"D", "G", "H"} & set(free) and best_letter(free) == "I"
+    assert "H" in free_letters(accounts, keep_id=1, in_use=set())
+
+
+def test_remote_ids_are_never_reused():
+    from app.core.cloud_manager import new_remote_id
+    ids = {new_remote_id("drive") for _ in range(100)}
+    assert len(ids) == 100 and all(valid_remote_name(i) for i in ids)
+
+
+def test_letter_in_use_is_shown_as_failed():
+    rig = Rig()
+    rig.drive = True
+    with pytest.raises(RuntimeError):
+        rig.manager.mount(account())
+    assert rig.manager.state("gdrive") == MountState.FAILED
+    assert "already used" in rig.manager.error("gdrive")
+
+
+@pytest.mark.parametrize("text,expected", [
+    ('{"client_id": "id", "client_secret": "s"}', {"client_id": "id", "client_secret": "s"}),
+    ('{"client_id": "id", "client_secret": ""}', {}), ("broken", {})])
+def test_google_client_file(tmp_path, monkeypatch, text, expected):
+    from app.core import google_client
+    (tmp_path / "g.json").write_text(text)
+    monkeypatch.setattr(google_client, "client_file", lambda: tmp_path / "g.json")
+    assert google_client.parameters() == expected

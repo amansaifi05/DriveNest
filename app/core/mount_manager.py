@@ -3,11 +3,10 @@
 Nothing here blocks while connecting: call tick() about once a second.
 """
 import logging
-import os
 import time
 from dataclasses import dataclass
 
-from app.core import winfsp
+from app.core import drives, winfsp
 from app.core.process_manager import RcError
 from app.models.account import Account
 from app.models.mount import MountState
@@ -17,6 +16,10 @@ log = logging.getLogger(__name__)
 READY_TIMEOUT = 60
 RETRY_DELAYS = (5, 10, 20, 40, 60, 60, 60, 60, 60, 60)
 STABLE_AFTER = 120
+
+
+class DriveInUse(RuntimeError):
+    pass
 
 
 @dataclass
@@ -30,12 +33,8 @@ class Mount:
     error: str = ""
 
 
-def drive_exists(letter: str) -> bool:
-    return os.path.exists(f"{letter}:\\")
-
-
 class MountManager:
-    def __init__(self, rclone, processes, clock=time.monotonic, drive_check=drive_exists,
+    def __init__(self, rclone, processes, clock=time.monotonic, drive_check=drives.exists,
                  platform_check=winfsp.require):
         self.rclone, self.processes = rclone, processes
         self.clock, self.drive_check, self.platform_check = clock, drive_check, platform_check
@@ -61,7 +60,10 @@ class MountManager:
         if any(m.account.letter == account.letter and self.active(r) for r, m in self.mounts.items()):
             raise RuntimeError(f"{account.letter}: is being used by another DriveNest account.")
         if self.drive_check(account.letter):
-            raise RuntimeError(f"{account.letter}: is already in use.")
+            message = (f"{account.letter}: is already used by another drive on this PC "
+                       "(a disk, USB device or another cloud app).")
+            self.mounts[account.remote] = Mount(account, MountState.FAILED, error=message)
+            raise DriveInUse(message)
         m = self.mounts[account.remote] = Mount(account)
         self._launch(m)
 

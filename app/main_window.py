@@ -9,8 +9,9 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QSt
 from app import __version__
 from app.core import winfsp
 from app.core.cloud_manager import CloudManager
+from app.core.drives import best_letter, free_letters
 from app.core.config_manager import ConfigManager
-from app.core.mount_manager import MountManager
+from app.core.mount_manager import DriveInUse, MountManager
 from app.core.process_manager import ProcessManager
 from app.core.rclone_manager import RcloneManager
 from app.core.security_manager import SecurityManager
@@ -28,6 +29,7 @@ log = logging.getLogger(__name__)
 
 class MainWindow(QMainWindow):
     update_result = Signal(str)
+    cloud_result = Signal(str, str, str)
 
     def __init__(self, selftest: bool = False):
         super().__init__()
@@ -39,8 +41,12 @@ class MainWindow(QMainWindow):
         self.mounts = MountManager(self.rclone, self.processes)
         self.cloud = CloudManager(self.config, self.rclone, self.processes)
         self.security_error = ""
+        self.cloud_states = {}  # remote -> (state, error)
+        self.current_id = 0
+        self.cloud_result.connect(self.cloud_checked)
         self.setWindowTitle("DriveNest")
-        self.resize(1000, 620)
+        self.resize(1100, 700)
+        self.setMinimumSize(960, 560)
         self.setStyleSheet(STYLE)
         self.view = Dashboard()
         self.setCentralWidget(self.view)
@@ -53,6 +59,9 @@ class MainWindow(QMainWindow):
         self.timer.start(1000)
         if not selftest:
             QTimer.singleShot(300, self.startup_tasks)
+            self.cloud_timer = QTimer(self)
+            self.cloud_timer.timeout.connect(self.check_all)
+            self.cloud_timer.start(300_000)
 
     # ----- startup and tray -----
     def _make_tray(self):
@@ -87,6 +96,7 @@ class MainWindow(QMainWindow):
                     log.exception("Auto-mount failed for %s", account.remote)
                     self.notify(f"{account.label}: {e}", warning=True)
         self.refresh()
+        self.check_all()
         if not accounts and self.isVisible():
             self.dispatch("add")
 
@@ -111,6 +121,29 @@ class MainWindow(QMainWindow):
             icon = QSystemTrayIcon.Warning if warning else QSystemTrayIcon.Information
             self.tray.showMessage("DriveNest", message, icon, 6000)
 
+    # ----- cloud connection -----
+    def check_all(self):
+        for account in self.config.accounts():
+            self.check_cloud(account.remote)
+
+    def check_cloud(self, remote: str):
+        if self.cloud_states.get(remote, ("",))[0] == "checking" or not self.rclone.exe.exists():
+            return
+        self.cloud_states[remote] = ("checking", "")
+
+        def work():
+            try:
+                self.cloud.check(remote)
+                self.cloud_result.emit(remote, "connected", "")
+            except Exception as e:
+                self.cloud_result.emit(remote, "disconnected", str(e)[-500:] or type(e).__name__)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def cloud_checked(self, remote: str, state: str, error: str):
+        self.cloud_states[remote] = (state, error)
+        self.refresh()
+
     # ----- state -----
     def tick(self):
         events = self.mounts.tick()
@@ -122,13 +155,15 @@ class MainWindow(QMainWindow):
         encryption = ("Failed" if self.security_error else
                       "On" if self.security.is_encrypted() else "Not yet enabled")
         self.view.set_status(self.rclone.exe.exists(), winfsp.installed(), encryption, self.security_error)
-        self.view.set_rows([(a, self.mounts.state(a.remote), self.mounts.error(a.remote))
+        self.view.set_rows([(a, self.mounts.state(a.remote), self.mounts.error(a.remote),
+                             *self.cloud_states.get(a.remote, ("checking", "")))
                             for a in self.config.accounts()])
 
-    def dispatch(self, name: str):
+    def dispatch(self, name: str, account_id: int = 0):
+        self.current_id = account_id
         handlers = {"add": self.add_account, "import": self.import_remote, "console": self.console,
                     "mount": self.mount_selected, "unmount": self.unmount_selected, "open": self.open_drive,
-                    "edit": self.edit_selected, "remove": self.remove_selected,
+                    "edit": self.edit_selected, "remove": self.remove_selected, "check": self.check_selected,
                     "settings": self.settings, "updates": self.check_updates,
                     "logs": lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(logs_root()))),
                     "about": self.about, "quit": self.quit_app}
@@ -140,10 +175,9 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def selected(self):
-        account_id = self.view.selected_id()
-        account = next((a for a in self.config.accounts() if a.id == account_id), None)
+        account = next((a for a in self.config.accounts() if a.id == self.current_id), None)
         if not account:
-            QMessageBox.information(self, "DriveNest", "Select an account first.")
+            QMessageBox.information(self, "DriveNest", "That account no longer exists.")
         return account
 
     def confirm_stop(self, remotes=None) -> bool:
@@ -167,15 +201,17 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.Yes:
                 return
         dialog = AddAccountDialog(self.cloud, self.config, self)
-        if dialog.exec() and dialog.account and dialog.account.auto_mount:
-            self.mounts.mount(dialog.account)
+        if dialog.exec() and dialog.account:
+            self.check_cloud(dialog.account.remote)
+            self.mount_account(dialog.account)
 
     def import_remote(self):
         remotes = self.cloud.unimported_remotes()
         if not remotes:
             QMessageBox.information(self, "Import", "No unused rclone remotes found.")
             return
-        ImportRemoteDialog(remotes, self.config, self).exec()
+        if ImportRemoteDialog(remotes, self.config, self).exec():
+            self.check_all()
 
     def console(self):
         self.protect_config()
@@ -185,7 +221,25 @@ class MainWindow(QMainWindow):
 
     def mount_selected(self):
         if account := self.selected():
+            self.mount_account(account)
+            self.check_cloud(account.remote)
+
+    def mount_account(self, account):
+        try:
             self.mounts.mount(account)
+        except DriveInUse as e:
+            letter = best_letter(free_letters(self.config.accounts(), account.id))
+            if not letter or QMessageBox.question(
+                    self, "Drive letter in use", f"{e}\n\nUse {letter}: for {account.label} instead?",
+                    QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+                return
+            account.letter = letter
+            self.config.save(account)
+            self.mounts.mount(account)
+
+    def check_selected(self):
+        if account := self.selected():
+            self.check_cloud(account.remote)
 
     def unmount_selected(self):
         if (account := self.selected()) and self.confirm_stop([account.remote]):

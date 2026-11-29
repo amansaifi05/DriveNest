@@ -35,6 +35,12 @@ Windows SmartScreen may warn about it.
 
 Before shutting down or signing out of Windows, use **Quit** so you see any upload warning.
 
+## Google sign-in for all users (one-time, by the project owner)
+Add the repository secrets `DRIVENEST_GOOGLE_CLIENT_ID` and `DRIVENEST_GOOGLE_CLIENT_SECRET`
+(Settings > Secrets and variables > Actions), then run the build again. Users do not need their own ID.
+Never commit these values. A secret shipped in a desktop app can be extracted from it.
+Google's limits and verification rules apply: https://rclone.org/drive/#making-your-own-client-id
+
 ## Architecture
 | Module | File in `app/core/` |
 |---|---|

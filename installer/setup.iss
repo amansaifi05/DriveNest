@@ -1,5 +1,5 @@
 #define AppName "DriveNest"
-#define AppVersion "0.2.0"
+#define AppVersion "0.3.0"
 
 [Setup]
 AppId={{2B7C9C4E-71C9-4B11-9C0B-8D2DDF5A02E1}
