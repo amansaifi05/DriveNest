@@ -4,10 +4,11 @@ Nothing here blocks while connecting: call tick() about once a second.
 """
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.core import drives, winfsp
 from app.core.process_manager import RcError
+from app.core.transfers import UploadStatus, UploadTracker
 from app.models.account import Account
 from app.models.mount import MountState
 from app.utils.paths import cache_root
@@ -31,6 +32,7 @@ class Mount:
     retry_at: float = 0.0
     attempts: int = 0
     error: str = ""
+    tracker: UploadTracker = field(default_factory=UploadTracker)
 
 
 class MountManager:
@@ -126,6 +128,19 @@ class MountManager:
         if disk is None:
             return None  # cache mode "off": open writes cannot be checked
         return sum(int(disk.get(k, 0)) for k in ("uploadsInProgress", "uploadsQueued", "erroredFiles"))
+
+    def upload_status(self, remote: str) -> UploadStatus | None:
+        """Live upload progress, or None if unavailable. Safe to call from a worker thread."""
+        m = self.mounts.get(remote)
+        if not m or m.state != MountState.MOUNTED or m.account.cache_mode == "off":
+            return None
+        try:
+            queue = m.process.call("vfs/queue", timeout=3).get("queue") or []
+            disk = m.process.call("vfs/stats", timeout=3).get("diskCache") or {}
+            moving = m.process.call("core/stats", timeout=3).get("transferring") or []
+        except RcError:
+            return None
+        return m.tracker.update(queue, moving, int(disk.get("erroredFiles", 0)))
 
     def unsafe_to_stop(self, remotes=None) -> list[str]:
         """Describe active mounts that may still be uploading."""

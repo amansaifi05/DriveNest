@@ -7,7 +7,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QStyle, QSystemTrayIcon
 
 from app import __version__
-from app.core import winfsp
+from app.core import explorer_icons, winfsp
 from app.core.cloud_manager import CloudManager
 from app.core.drives import best_letter, free_letters
 from app.core.config_manager import ConfigManager
@@ -20,6 +20,7 @@ from app.core.update_manager import UpdateManager
 from app.models.mount import MountState
 from app.ui.account_dialog import AddAccountDialog, ImportRemoteDialog, edit_account
 from app.ui.dashboard import Dashboard
+from app.ui.icons import explorer_icon
 from app.ui.settings import SettingsDialog
 from app.ui.styles import STYLE
 from app.utils.paths import logs_root
@@ -30,6 +31,7 @@ log = logging.getLogger(__name__)
 class MainWindow(QMainWindow):
     update_result = Signal(str)
     cloud_result = Signal(str, str, str)
+    upload_result = Signal(object)
 
     def __init__(self, selftest: bool = False):
         super().__init__()
@@ -43,6 +45,10 @@ class MainWindow(QMainWindow):
         self.security_error = ""
         self.cloud_states = {}  # remote -> (state, error)
         self.current_id = 0
+        self.uploads = {}  # remote -> UploadStatus
+        self.polling = False
+        self.icon_letters = set()
+        self.upload_result.connect(self.uploads_checked)
         self.cloud_result.connect(self.cloud_checked)
         self.setWindowTitle("DriveNest")
         self.resize(1100, 700)
@@ -150,14 +156,62 @@ class MainWindow(QMainWindow):
         for kind, message in events:
             self.notify(message, warning=kind != "mounted")
         self.refresh()
+        self.sync_icons()
+        self.poll_uploads()
+
+    # ----- uploads and File Explorer icons -----
+    def poll_uploads(self):
+        remotes = [r for r in list(self.mounts.mounts) if self.mounts.state(r) == MountState.MOUNTED]
+        if self.polling or not remotes:
+            return
+        self.polling = True
+
+        def work():
+            result = {}
+            try:
+                for remote in remotes:
+                    result[remote] = self.mounts.upload_status(remote)
+            except Exception:
+                log.exception("Could not read upload progress")
+            self.upload_result.emit(result)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def uploads_checked(self, result):
+        self.polling = False
+        for remote, status in result.items():
+            old = self.uploads.get(remote)
+            if old and (old.uploading or old.waiting) and status and not status.active:
+                mount = self.mounts.mounts.get(remote)
+                if mount:
+                    self.notify(f"{mount.account.label}: no more uploads waiting.")
+        self.uploads = result
+        busy = sum(s.uploading + s.waiting for s in result.values() if s)
+        if self.tray:
+            self.tray.setToolTip(f"DriveNest - {busy} file(s) to upload" if busy else "DriveNest")
+        self.refresh()
+
+    def sync_icons(self):
+        mounted = {m.account.letter: m.account.provider for m in self.mounts.mounts.values()
+                   if m.state == MountState.MOUNTED}
+        try:
+            for letter in set(mounted) - self.icon_letters:
+                explorer_icons.set_icon(letter, explorer_icon(mounted[letter]))
+            for letter in self.icon_letters - set(mounted):
+                explorer_icons.clear_icon(letter)
+        except OSError:
+            log.warning("Could not update File Explorer drive icons", exc_info=True)
+        self.icon_letters = set(mounted)
 
     def refresh(self):
         encryption = ("Failed" if self.security_error else
                       "On" if self.security.is_encrypted() else "Not yet enabled")
         self.view.set_status(self.rclone.exe.exists(), winfsp.installed(), encryption, self.security_error)
-        self.view.set_rows([(a, self.mounts.state(a.remote), self.mounts.error(a.remote),
-                             *self.cloud_states.get(a.remote, ("checking", "")))
-                            for a in self.config.accounts()])
+        rows = [(a, self.mounts.state(a.remote), self.mounts.error(a.remote),
+                 *self.cloud_states.get(a.remote, ("checking", "")))
+                for a in self.config.accounts()]
+        self.view.set_rows(rows)
+        self.view.set_uploads(rows, self.uploads)
 
     def dispatch(self, name: str, account_id: int = 0):
         self.current_id = account_id
@@ -244,6 +298,8 @@ class MainWindow(QMainWindow):
     def unmount_selected(self):
         if (account := self.selected()) and self.confirm_stop([account.remote]):
             self.mounts.unmount(account.remote)
+            self.uploads.pop(account.remote, None)
+            self.sync_icons()
 
     def open_drive(self):
         if account := self.selected():
@@ -318,6 +374,7 @@ class MainWindow(QMainWindow):
             return
         self.timer.stop()
         self.mounts.stop_all()
+        self.sync_icons()
         if self.tray:
             self.tray.hide()
         QApplication.quit()

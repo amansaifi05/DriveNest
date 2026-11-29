@@ -1,6 +1,7 @@
 import logging
 
 from PySide6.QtCore import QThread, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QInputDialog,
                                QLabel, QLineEdit, QMessageBox, QProgressBar, QSpinBox, QVBoxLayout, QWidget)
 
@@ -8,6 +9,7 @@ from app.core import google_client
 from app.core.cloud_manager import PROVIDERS, new_remote_id
 from app.core.drives import best_letter, free_letters
 from app.models.account import CACHE_MODES, Account
+from app.ui.icons import drive_pixmap
 
 log = logging.getLogger(__name__)
 
@@ -82,7 +84,8 @@ class AddAccountDialog(QDialog):
         self.top = QWidget()
         form = QFormLayout(self.top)
         self.provider = QComboBox()
-        self.provider.addItems([p.name for p in PROVIDERS])
+        for p in PROVIDERS:
+            self.provider.addItem(QIcon(drive_pixmap(p.name, 32)), p.name)
         self.label = QLineEdit("Google Drive")
         form.addRow("Provider", self.provider)
         form.addRow("Display name", self.label)

@@ -64,6 +64,28 @@ def test_encrypt_setup_mount_write_unmount(tmp_path, monkeypatch):
         manager.mount(Account("folder", "Folder", "Test", letter))
         wait(lambda: manager.state("folder") == MountState.MOUNTED, manager.error("folder"))
         Path(f"{letter}:\\hello.txt").write_text("hello")
+        seen = []
+
+        def queued():
+            status = manager.upload_status("folder")  # real vfs/queue and core/stats
+            if status and status.active:
+                seen.append(status)
+            return bool(seen)
+
+        wait(queued, "upload never appeared in the progress report")
+        assert any(name.endswith("hello.txt") for name, _ in seen[0].files)
+
+        # File Explorer icon: written, then removed.
+        import winreg
+        from app.core import explorer_icons
+        key = rf"{explorer_icons.ROOT}\{letter}\DefaultIcon"
+        assert explorer_icons.set_icon(letter, r"C:\test.ico")
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            assert winreg.QueryValueEx(k, "")[0] == r"C:\test.ico"
+        explorer_icons.clear_icon(letter)
+        with pytest.raises(FileNotFoundError):
+            winreg.OpenKey(winreg.HKEY_CURRENT_USER, key)
+
         wait(lambda: manager.pending_uploads("folder") == 0 and (storage / "hello.txt").exists(),
              "file was not uploaded")
         assert (storage / "hello.txt").read_text() == "hello"

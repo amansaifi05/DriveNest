@@ -5,6 +5,12 @@ from app.core.process_manager import NO_WINDOW
 from app.utils.paths import cache_root, config_file, logs_root, rclone_exe
 
 
+def volume_name(account) -> str:
+    """The name File Explorer shows for the drive."""
+    text = "".join(c for c in account.label if c.isalnum() or c in " -_()").strip()
+    return text[:32] or "DriveNest"
+
+
 class RcloneManager:
     def __init__(self, security, exe=None, config=None):
         self.security = security
@@ -43,7 +49,7 @@ class RcloneManager:
                 "--dir-cache-time", "5m",
                 "--log-level", "INFO", "--log-file", str(self.log_path(account.remote)),
                 "--log-file-max-size", "5M",
-                "--volname", f"DriveNest - {account.remote}",
+                "--volname", volume_name(account),
                 "--rc"]
         if account.cache_mode != "off":
             args += ["--vfs-cache-max-size", f"{int(account.cache_max_gb)}G", "--vfs-write-back", "5s"]

@@ -287,3 +287,23 @@ def test_google_client_file(tmp_path, monkeypatch, text, expected):
     (tmp_path / "g.json").write_text(text)
     monkeypatch.setattr(google_client, "client_file", lambda: tmp_path / "g.json")
     assert google_client.parameters() == expected
+
+
+def test_upload_progress_counts_finished_files_and_ignores_downloads():
+    from app.core.transfers import UploadTracker, describe
+    tracker = UploadTracker()
+    queue = [{"name": "a", "size": 100, "uploading": True}, {"name": "b", "size": 300}]
+    first = tracker.update(queue, [{"name": "a", "bytes": 50, "speed": 10},
+                                   {"name": "download", "bytes": 9, "speed": 99}])
+    assert (first.uploading, first.waiting, first.percent, first.remaining, first.speed) == (1, 1, 12, 350, 10)
+    assert "about 0m 35s" in describe(first)
+    assert tracker.update(queue[1:], []).percent == 25  # "a" finished
+    done = tracker.update([], [])
+    assert not done.active and not tracker.batch
+    assert tracker.update([], [], failed=2).active
+
+
+def test_volume_name_is_readable():
+    from app.core.rclone_manager import volume_name
+    assert volume_name(account(label="My Photos: 2026/<x>")) == "My Photos 2026x"
+    assert volume_name(account(label="///")) == "DriveNest"

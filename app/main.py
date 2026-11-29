@@ -25,6 +25,10 @@ def save_preview(window, path: str) -> None:
         (Account("b", "Microsoft OneDrive", "Work files", "H", id=2), MountState.STOPPED, "", "connected", ""),
         (Account("c", "Dropbox", "Old account", "I", id=3), MountState.FAILED,
          "I: is already used by another drive on this PC.", "disconnected", "")])
+    from app.core.transfers import UploadStatus
+    window.view.set_uploads([(Account("a", "Google Drive", "p", "G", id=1), MountState.MOUNTED)],
+                            {"a": UploadStatus((("Photos/IMG_001.jpg", 62), ("Videos/trip.mp4", None)),
+                                               1, 1, 0, 38, 52_000_000, 1_500_000)})
     QApplication.processEvents()
     window.grab().save(path)
 
@@ -60,6 +64,7 @@ def main() -> int:
         QTimer.singleShot(1000, app.quit)
     code = app.exec()
     window.mounts.stop_all()
+    window.sync_icons()
     return code
 
 

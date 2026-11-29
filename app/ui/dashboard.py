@@ -1,6 +1,8 @@
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton,
+                               QScrollArea, QVBoxLayout, QWidget
 
+from app.core.transfers import describe
 from app.models.mount import MountState
 from app.ui.icons import drive_pixmap
 from app.ui.styles import badge_style
@@ -51,6 +53,13 @@ class Card(QFrame):
         self.error = label(name="muted")
         self.error.setWordWrap(True)
         outer.addWidget(self.error)
+        self.upload_text, self.upload_files = label(name="name"), label(name="muted")
+        self.upload_text.setWordWrap(True)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        for widget in (self.upload_text, self.bar, self.upload_files):
+            widget.hide()
+            outer.addWidget(widget)
         row = QHBoxLayout()
         row.addStretch()
         self.toggle = button("Mount", lambda: emit(self.mounted_action, account_id), "primary")
@@ -62,10 +71,9 @@ class Card(QFrame):
         outer.addLayout(row)
 
     def show_account(self, a, state, error, cloud, cloud_error):
-        key = (a.provider, a.letter)
-        if getattr(self, "key", None) != key:
-            self.key = key
-            self.picture.setPixmap(drive_pixmap(a.provider, a.letter))
+        if getattr(self, "provider", None) != a.provider:
+            self.provider = a.provider
+            self.picture.setPixmap(drive_pixmap(a.provider))
         self.name.setText(a.label)
         cache = "no cache" if a.cache_mode == "off" else f"{a.cache_mode} cache, {a.cache_max_gb} GB"
         auto = "auto-mount on" if a.auto_mount else "auto-mount off"
@@ -86,6 +94,32 @@ class Card(QFrame):
         self.edit.setEnabled(not (mounted or busy))
 
 
+    def show_upload(self, status, mounted, cache_off):
+        """status is an UploadStatus, or None when progress is not available."""
+        text, files, busy = "", "", False
+        if mounted and cache_off:
+            text = "Upload progress is not available with cache mode off."
+        elif mounted and status is None:
+            text = "Checking uploads..."
+        elif mounted and not status.active:
+            text = "✓ No uploads waiting"
+        elif mounted:
+            text, busy = describe(status), bool(status.uploading or status.waiting)
+            lines = [f"{'⬆' if p is not None else '…'}  {name[-70:]}  —  "
+                     f"{f'{p}%' if p is not None else 'waiting'}" for name, p in status.files[:4]]
+            if len(status.files) > 4:
+                lines.append(f"and {len(status.files) - 4} more")
+            files = "\n".join(lines)
+        self.upload_text.setText(text)
+        self.upload_text.setVisible(bool(text))
+        self.upload_files.setText(files)
+        self.upload_files.setVisible(bool(files))
+        self.bar.setVisible(busy)
+        if busy:
+            self.bar.setValue(status.percent)
+            self.bar.setFormat(f"{status.percent}%")
+
+
 class Dashboard(QWidget):
     action = Signal(str, int)
 
@@ -101,7 +135,7 @@ class Dashboard(QWidget):
         side = QVBoxLayout(sidebar)
         side.setContentsMargins(12, 18, 12, 14)
         logo = QLabel()
-        logo.setPixmap(drive_pixmap("Microsoft OneDrive", "", 44))
+        logo.setPixmap(drive_pixmap("DriveNest", 44))
         side.addWidget(logo)
         side.addWidget(label("DriveNest", "brand"))
         side.addSpacing(18)
@@ -161,3 +195,8 @@ class Dashboard(QWidget):
         self.empty.setVisible(not rows)
         for row in rows:
             self.cards[row[0].id].show_account(*row)
+
+    def set_uploads(self, rows, uploads):
+        for account, state, *_ in rows:
+            self.cards[account.id].show_upload(uploads.get(account.remote), state == MountState.MOUNTED,
+                                               account.cache_mode == "off")
