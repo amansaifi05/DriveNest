@@ -17,8 +17,8 @@ jobs:
         run: .\scripts\build_windows.ps1
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          DRIVENEST_GOOGLE_CLIENT_ID: ${{ secrets.DRIVENEST_GOOGLE_CLIENT_ID }}
-          DRIVENEST_GOOGLE_CLIENT_SECRET: ${{ secrets.DRIVENEST_GOOGLE_CLIENT_SECRET }}
+          DRIVENEST_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+DRIVENEST_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
       - name: Draw a preview of the window
         shell: powershell
         run: |
