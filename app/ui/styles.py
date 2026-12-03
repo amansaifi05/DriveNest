@@ -1,12 +1,12 @@
 THEMES = {
-    "light": dict(bg1="#dbe7ff", bg2="#efe3ff", text="#172033", muted="#5b6578", card="rgba(255,255,255,165)",
-                  edge="rgba(255,255,255,210)", side="rgba(255,255,255,120)", field="#ffffff",
-                  btn="rgba(255,255,255,200)", btnedge="#c9d2e0", hover="rgba(219,234,254,230)",
-                  bar="#dbe4f5", dialog="#f1f4fb"),
-    "dark": dict(bg1="#0b1226", bg2="#1d2352", text="#e8edff", muted="#a3aecb", card="rgba(255,255,255,22)",
-                 edge="rgba(255,255,255,45)", side="rgba(8,13,34,150)", field="#1a2142",
-                 btn="rgba(255,255,255,26)", btnedge="rgba(255,255,255,60)", hover="rgba(96,165,250,70)",
-                 bar="#2a3260", dialog="#141a38"),
+    "light": dict(bg1="#c9dcff", bg2="#e7d9ff", text="#172033", muted="#5b6578", card="rgba(255,255,255,135)",
+                  edge="rgba(255,255,255,225)", side="rgba(255,255,255,95)", field="rgba(255,255,255,210)",
+                  btn="rgba(255,255,255,170)", btnedge="rgba(255,255,255,230)", hover="rgba(219,234,254,235)",
+                  bar="rgba(219,228,245,220)", dialog="rgba(241,244,251,245)"),
+    "dark": dict(bg1="#070b1c", bg2="#1a2152", text="#e8edff", muted="#a3aecb", card="rgba(255,255,255,16)",
+                 edge="rgba(255,255,255,40)", side="rgba(6,10,28,140)", field="rgba(255,255,255,18)",
+                 btn="rgba(255,255,255,20)", btnedge="rgba(255,255,255,55)", hover="rgba(96,165,250,65)",
+                 bar="rgba(255,255,255,22)", dialog="rgba(18,23,48,245)"),
 }
 BADGES = {"good": ("#067647", "#dcfae6"), "bad": ("#b42318", "#fee4e2"),
           "wait": ("#93370d", "#fef0c7"), "off": ("#475467", "#eef1f6")}
@@ -27,7 +27,7 @@ QLabel#tile { font-size: 18pt; font-weight: 700; }
 QLabel#name { font-size: 12pt; font-weight: 600; }
 QLabel#muted { color: %(muted)s; }
 QFrame#card, QFrame#tilebox, QFrame#banner, QFrame#row {
-    background: %(card)s; border: 1px solid %(edge)s; border-radius: 14px; }
+    background: %(card)s; border: 1px solid %(edge)s; border-radius: 16px; }
 QFrame#card:hover, QFrame#row:hover { background: %(hover)s; border: 1px solid #3b82f6; }
 QLineEdit, QComboBox, QSpinBox { background: %(field)s; border: 1px solid %(btnedge)s; border-radius: 6px; padding: 5px; }
 QComboBox QAbstractItemView { background: %(field)s; color: %(text)s; }

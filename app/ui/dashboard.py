@@ -1,9 +1,9 @@
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter
-from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton,
-                               QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QRadialGradient, QPainter
+from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
+                               QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from app.core.transfers import describe
+from app.core.transfers import describe, human_size
 from app.models.mount import MountState
 from app.ui.icons import drive_pixmap
 from app.ui.styles import THEMES, badge_style
@@ -36,6 +36,17 @@ def page():
     return widget
 
 
+def glass(widget, blur=28, y=10, alpha=70):
+    """Soft drop shadow that gives a flat translucent panel some depth, like frosted glass."""
+    effect = QGraphicsDropShadowEffect(widget)
+    effect.setBlurRadius(blur)
+    effect.setOffset(0, y)
+    color = QColor("#1e293b")
+    color.setAlpha(alpha)
+    effect.setColor(color)
+    widget.setGraphicsEffect(effect)
+
+
 class Switch(QAbstractButton):
     """Light/dark toggle. Checked = dark mode."""
 
@@ -59,6 +70,7 @@ class Tile(QFrame):
     def __init__(self, caption, provider):
         super().__init__()
         self.setObjectName("tilebox")
+        glass(self, blur=22, y=6)
         row = QHBoxLayout(self)
         icon = QLabel()
         icon.setPixmap(drive_pixmap(provider, 38))
@@ -109,6 +121,7 @@ class Card(QFrame):
     def __init__(self, account_id, emit):
         super().__init__()
         self.setObjectName("card")
+        glass(self)
         self.provider, self.mounted_action = None, "mount"
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 14, 18, 14)
@@ -228,6 +241,7 @@ class Dashboard(QWidget):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(220)
+        glass(sidebar, blur=26, y=0, alpha=40)
         side = QVBoxLayout(sidebar)
         side.setContentsMargins(14, 18, 14, 14)
         head = QHBoxLayout()
@@ -269,6 +283,7 @@ class Dashboard(QWidget):
         body.setContentsMargins(26, 22, 26, 16)
         banner = QFrame()
         banner.setObjectName("banner")
+        glass(banner, blur=32, y=10)
         row = QHBoxLayout(banner)
         text = QVBoxLayout()
         text.addWidget(label("Welcome to DriveNest", "title"))
@@ -284,7 +299,7 @@ class Dashboard(QWidget):
         tiles = QHBoxLayout()
         self.tiles = {k: Tile(c, p) for k, c, p in (
             ("connected", "Connected Accounts", "Google Drive"), ("mounted", "Mounted Drives", "Dropbox"),
-            ("cache", "Cache on this PC", "Microsoft OneDrive"), ("uploads", "Files to upload", "Box"))}
+            ("storage", "Total Storage", "Microsoft OneDrive"), ("uploads", "Files to upload", "Box"))}
         for tile in self.tiles.values():
             tiles.addWidget(tile)
         body.addLayout(tiles)
@@ -350,23 +365,36 @@ class Dashboard(QWidget):
     def paintEvent(self, _):
         colors = THEMES[self.theme]
         p = QPainter(self)
-        gradient = QLinearGradient(0, 0, self.width(), self.height())
-        gradient.setColorAt(0, QColor(colors["bg1"]))
-        gradient.setColorAt(1, QColor(colors["bg2"]))
-        p.fillRect(self.rect(), gradient)
+        p.setRenderHint(QPainter.Antialiasing)
+        base = QRadialGradient(self.width() * 0.5, self.height() * 0.5, max(self.width(), self.height()))
+        base.setColorAt(0, QColor(colors["bg1"]))
+        base.setColorAt(1, QColor(colors["bg2"]))
+        p.fillRect(self.rect(), base)
         p.setPen(Qt.NoPen)
-        for x, y, r, color in ((0.85, 0.1, 190, "#60a5fa"), (0.3, 0.95, 230, "#c084fc")):
-            glow = QColor(color)
-            glow.setAlpha(45)
+        # Soft blurred glow spots, like light through frosted glass (a true blur filter costs more to draw).
+        for x, y, r, color, a in ((0.88, 0.08, 280, "#60a5fa", 85), (0.08, 0.92, 320, "#c084fc", 75),
+                                  (0.55, 0.5, 360, "#93c5fd", 35)):
+            cx, cy = self.width() * x, self.height() * y
+            glow = QRadialGradient(cx, cy, r)
+            near, far = QColor(color), QColor(color)
+            near.setAlpha(a)
+            far.setAlpha(0)
+            glow.setColorAt(0, near)
+            glow.setColorAt(1, far)
             p.setBrush(glow)
-            p.drawEllipse(int(self.width() * x) - r, int(self.height() * y) - r, r * 2, r * 2)
+            p.drawEllipse(int(cx - r), int(cy - r), int(r * 2), int(r * 2))
 
     # ----- data -----
     def set_cache(self, text: str, cleaning: bool = False):
         self.cache_label.setText(f"Cache on this PC: {text}")
-        self.tiles["cache"].value.setText(text)
         self.clean_button.setEnabled(not cleaning)
         self.clean_button.setText("Cleaning..." if cleaning else "🧹  Clean cache")
+
+    def set_storage(self, total_bytes, unknown: int):
+        tile = self.tiles["storage"]
+        tile.value.setText(human_size(total_bytes) if total_bytes else "—")
+        tile.setToolTip(f"{unknown} account(s) don't report a storage limit, or haven't been checked yet."
+                        if unknown else "")
 
     def set_status(self, rclone: bool, winfsp: bool, encryption: str, detail: str):
         self.status.setText(f"Rclone: {'Found' if rclone else 'Missing'}   ·   "

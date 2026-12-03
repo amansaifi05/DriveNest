@@ -30,6 +30,7 @@ def save_preview(window, path: str) -> None:
                             {"a": UploadStatus((("Photos/IMG_001.jpg", 62), ("Videos/trip.mp4", None)),
                                                1, 1, 0, 38, 52_000_000, 1_500_000)})
     window.view.set_cache("1.2 GB")
+    window.view.set_storage(12_500_000_000_000, 0)
     for theme, suffix in (("light", ""), ("dark", "-dark")):
         window.apply_theme(theme)
         for page, name in ((0, "home"), (1, "drives")):

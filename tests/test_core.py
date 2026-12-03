@@ -340,3 +340,21 @@ def test_clean_removes_only_confirmed_uploads(tmp_path):
 def test_cache_is_dropped_soon_after_use(tmp_path):
     command = RcloneManager(None, exe=tmp_path / "r").mount_command(account(letter="G"))
     assert command[command.index("--vfs-cache-max-age") + 1] == "1m"
+
+
+@pytest.mark.parametrize("payload,expected", [
+    ('{"total": 16106127360, "used": 1000}', 16106127360),
+    ('{"used": 1000}', None), ("not json", None), ('{"total": 0}', None), ('{"total": "x"}', None)])
+def test_quota_parses_total_or_none(payload, expected):
+    from app.core.cloud_manager import CloudManager
+    rclone = SimpleNamespace(run=lambda *a, **k: payload)
+    assert CloudManager(None, rclone, None).quota("gdrive") == expected
+
+
+def test_quota_swallows_unsupported_backend():
+    from app.core.cloud_manager import CloudManager
+
+    def boom(*a, **k):
+        raise RuntimeError("about is not supported by this backend")
+
+    assert CloudManager(None, SimpleNamespace(run=boom), None).quota("s3") is None

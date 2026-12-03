@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 class MainWindow(QMainWindow):
     update_result = Signal(str)
     cloud_result = Signal(str, str, str)
+    quota_result = Signal(str, object)
     upload_result = Signal(object)
     size_result = Signal(int)
     clean_result = Signal(object, object)
@@ -58,6 +59,8 @@ class MainWindow(QMainWindow):
         self.size_result.connect(self.size_checked)
         self.clean_result.connect(self.clean_finished)
         self.cloud_result.connect(self.cloud_checked)
+        self.quota_result.connect(self.quota_checked)
+        self.quotas = {}  # remote -> total bytes, or None if unknown
         self.setWindowTitle("DriveNest")
         self.resize(1100, 700)
         self.setMinimumSize(960, 560)
@@ -151,11 +154,16 @@ class MainWindow(QMainWindow):
                 self.cloud_result.emit(remote, "connected", "")
             except Exception as e:
                 self.cloud_result.emit(remote, "disconnected", str(e)[-500:] or type(e).__name__)
+            self.quota_result.emit(remote, self.cloud.quota(remote))
 
         threading.Thread(target=work, daemon=True).start()
 
     def cloud_checked(self, remote: str, state: str, error: str):
         self.cloud_states[remote] = (state, error)
+        self.refresh()
+
+    def quota_checked(self, remote: str, total):
+        self.quotas[remote] = total
         self.refresh()
 
     # ----- state -----
@@ -320,6 +328,9 @@ class MainWindow(QMainWindow):
                 for a in self.config.accounts()]
         self.view.set_rows(rows)
         self.view.set_uploads(rows, self.uploads)
+        values = [self.quotas.get(a.remote) for a in self.config.accounts()]
+        known = [v for v in values if v]
+        self.view.set_storage(sum(known) if known else None, sum(1 for v in values if v is None))
 
     def dispatch(self, name: str, account_id: int = 0):
         self.current_id = account_id

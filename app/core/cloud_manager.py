@@ -3,6 +3,7 @@
 Passwords and keys are sent in the request body to a private localhost process,
 so they never appear on a command line or in DriveNest's logs.
 """
+import json
 import secrets
 import time
 from dataclasses import dataclass
@@ -141,6 +142,15 @@ class CloudManager:
         """Raise unless the cloud account answers. Blocks; call off the GUI thread."""
         self.rclone.run("lsd", f"{remote}:", "--max-depth", "1", "--retries", "1",
                         "--low-level-retries", "2", "--contimeout", "15s", timeout=60)
+
+    def quota(self, remote: str) -> int | None:
+        """Total storage quota in bytes, if this provider reports one. None if unknown."""
+        try:
+            data = json.loads(self.rclone.run("about", f"{remote}:", "--json", timeout=20))
+        except Exception:
+            return None
+        total = data.get("total")
+        return int(total) if isinstance(total, (int, float)) and total > 0 else None
 
     def unimported_remotes(self) -> list[str]:
         known = {a.remote for a in self.config.accounts()}
