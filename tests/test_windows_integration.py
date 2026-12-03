@@ -89,5 +89,12 @@ def test_encrypt_setup_mount_write_unmount(tmp_path, monkeypatch):
         wait(lambda: manager.pending_uploads("folder") == 0 and (storage / "hello.txt").exists(),
              "file was not uploaded")
         assert (storage / "hello.txt").read_text() == "hello"
+
+        # Real rclone cache records: after upload, cleaning must remove the cached copy.
+        from app.core import cache_manager
+        manager.unmount("folder")
+        result = cache_manager.clean()
+        assert result.removed >= 1 and result.errors == 0
+        assert (storage / "hello.txt").read_text() == "hello"
     finally:
         manager.stop_all()

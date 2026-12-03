@@ -65,7 +65,7 @@ if ($env:DRIVENEST_GOOGLE_CLIENT_ID -and $env:DRIVENEST_GOOGLE_CLIENT_SECRET) {
 
 foreach ($d in "build", "dist") { if (Test-Path $d) { Remove-Item $d -Recurse -Force } }
 & $Py -m PyInstaller --noconfirm --clean --windowed --onedir --name DriveNest --paths . `
-  --icon resources\icons\drivenest.ico --add-data "resources\icons;resources\icons" @oauth app\main.py
+  --icon resources\icons\drivenest.ico --add-data "resources\icons;resources\icons" --add-data "resources\providers;resources\providers" @oauth app\main.py
 Check "PyInstaller"
 New-Item -ItemType Directory -Force dist\DriveNest\dependencies\rclone | Out-Null
 Copy-Item dependencies\rclone\rclone.exe dist\DriveNest\dependencies\rclone\ -Force

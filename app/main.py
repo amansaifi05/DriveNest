@@ -29,8 +29,13 @@ def save_preview(window, path: str) -> None:
     window.view.set_uploads([(Account("a", "Google Drive", "p", "G", id=1), MountState.MOUNTED)],
                             {"a": UploadStatus((("Photos/IMG_001.jpg", 62), ("Videos/trip.mp4", None)),
                                                1, 1, 0, 38, 52_000_000, 1_500_000)})
-    QApplication.processEvents()
-    window.grab().save(path)
+    window.view.set_cache("1.2 GB")
+    for theme, suffix in (("light", ""), ("dark", "-dark")):
+        window.apply_theme(theme)
+        for page, name in ((0, "home"), (1, "drives")):
+            window.view.show_page(page)
+            QApplication.processEvents()
+            window.grab().save(path.replace(".png", f"-{name}{suffix}.png"))
 
 
 def main() -> int:

@@ -52,7 +52,10 @@ class RcloneManager:
                 "--volname", volume_name(account),
                 "--rc"]
         if account.cache_mode != "off":
-            args += ["--vfs-cache-max-size", f"{int(account.cache_max_gb)}G", "--vfs-write-back", "5s"]
+            args += ["--vfs-cache-max-size", f"{int(account.cache_max_gb)}G", "--vfs-write-back", "5s",
+                     # Drop cached copies about a minute after last use. rclone keeps
+                     # files that are open or not uploaded yet.
+                     "--vfs-cache-max-age", "1m", "--vfs-cache-poll-interval", "30s"]
         return args
 
     def setup_command(self) -> list[str]:

@@ -2,7 +2,10 @@
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
 
-from app.utils.paths import local
+import sys
+from pathlib import Path
+
+from app.utils.paths import app_root, local
 
 COLORS = {"Google Drive": "#2f855a", "Microsoft OneDrive": "#2563eb", "Dropbox": "#4f46e5",
           "Box": "#0e7490", "Amazon S3": "#c2410c", "MEGA": "#be123c", "WebDAV": "#7c3aed"}
@@ -10,7 +13,18 @@ CODES = {"Google Drive": "GD", "Microsoft OneDrive": "OD", "Dropbox": "DB", "Box
          "Amazon S3": "S3", "MEGA": "MG", "WebDAV": "WD"}
 
 
+def _custom(provider: str):
+    """Official logo files you add yourself: resources/providers/<code>.png (e.g. GD.png)."""
+    base = Path(getattr(sys, "_MEIPASS", app_root()))
+    file = base / "resources" / "providers" / f"{CODES.get(provider, 'DN')}.png"
+    pixmap = QPixmap(str(file)) if file.is_file() else QPixmap()
+    return None if pixmap.isNull() else pixmap
+
+
 def drive_pixmap(provider: str, size: int = 56) -> QPixmap:
+    custom = _custom(provider)
+    if custom:
+        return custom.scaled(size * 2, size * 2, Qt.KeepAspectRatio, Qt.SmoothTransformation)
     pixmap = QPixmap(size * 2, size * 2)
     pixmap.setDevicePixelRatio(2)
     pixmap.fill(Qt.transparent)

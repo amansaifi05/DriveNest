@@ -1,11 +1,12 @@
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QLinearGradient, QPainter
+from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton,
+                               QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from app.core.transfers import describe
 from app.models.mount import MountState
 from app.ui.icons import drive_pixmap
-from app.ui.styles import badge_style
+from app.ui.styles import THEMES, badge_style
 
 CLOUD = {"checking": ("Checking cloud...", "wait"), "connected": ("● Connected", "good"),
          "disconnected": ("● Disconnected", "bad")}
@@ -29,17 +30,91 @@ def button(text, on_click, name=""):
     return widget
 
 
+def page():
+    widget = QWidget()
+    widget.setObjectName("page")
+    return widget
+
+
+class Switch(QAbstractButton):
+    """Light/dark toggle. Checked = dark mode."""
+
+    def __init__(self):
+        super().__init__()
+        self.setCheckable(True)
+        self.setFixedSize(44, 24)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#2563eb" if self.isChecked() else "#94a3b8"))
+        p.drawRoundedRect(self.rect(), 12, 12)
+        p.setBrush(QColor("white"))
+        p.drawEllipse(22 if self.isChecked() else 2, 2, 20, 20)
+
+
+class Tile(QFrame):
+    def __init__(self, caption, provider):
+        super().__init__()
+        self.setObjectName("tilebox")
+        row = QHBoxLayout(self)
+        icon = QLabel()
+        icon.setPixmap(drive_pixmap(provider, 38))
+        row.addWidget(icon)
+        column = QVBoxLayout()
+        self.value = label("0", "tile")
+        column.addWidget(self.value)
+        column.addWidget(label(caption, "muted"))
+        row.addLayout(column, 1)
+
+
+class MiniRow(QFrame):
+    """One line on the Home page."""
+
+    def __init__(self, account_id, emit):
+        super().__init__()
+        self.setObjectName("row")
+        self.emit, self.account_id, self.action = emit, account_id, "mount"
+        row = QHBoxLayout(self)
+        self.picture, self.letter, self.name = QLabel(), label(name="name"), label()
+        self.badge = QLabel()
+        self.toggle = button("Mount", lambda: self.emit(self.action, self.account_id))
+        for widget in (self.picture, self.letter):
+            row.addWidget(widget)
+        row.addWidget(self.name, 1)
+        row.addWidget(self.badge)
+        row.addWidget(self.toggle)
+        row.addWidget(button("Open", lambda: self.emit("open", self.account_id)))
+
+    def show_account(self, a, state):
+        if getattr(self, "provider", None) != a.provider:
+            self.provider = a.provider
+            self.picture.setPixmap(drive_pixmap(a.provider, 30))
+        self.letter.setText(f"{a.letter}:")
+        self.name.setText(f"{a.label}  ·  {a.provider}")
+        text, kind = DRIVE[state]
+        if self.badge.text() != text:
+            self.badge.setText(text)
+            self.badge.setStyleSheet(badge_style(kind))
+        live = state in (MountState.MOUNTED, MountState.STARTING, MountState.RETRYING)
+        self.action = "unmount" if live else "mount"
+        self.toggle.setText("Unmount" if live else "Mount")
+
+
 class Card(QFrame):
-    """One account: picture, details, both statuses and its own buttons."""
+    """One account on the My Drives page: icon, details, both statuses and its own buttons."""
 
     def __init__(self, account_id, emit):
         super().__init__()
         self.setObjectName("card")
-        self.mounted_action = "mount"
+        self.provider, self.mounted_action = None, "mount"
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 14, 18, 14)
         top = QHBoxLayout()
         self.picture = QLabel()
+        self.picture.setFixedSize(64, 64)
         top.addWidget(self.picture)
         names = QVBoxLayout()
         self.name, self.details = label(name="name"), label(name="muted")
@@ -70,14 +145,27 @@ class Card(QFrame):
             row.addWidget(widget)
         outer.addLayout(row)
 
+    def _icon(self, size):
+        if self.provider:
+            self.picture.setPixmap(drive_pixmap(self.provider, size))
+
+    def enterEvent(self, event):  # mouse reaches the card: the drive icon grows
+        self._icon(64)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._icon(54)
+        super().leaveEvent(event)
+
     def show_account(self, a, state, error, cloud, cloud_error):
-        if getattr(self, "provider", None) != a.provider:
+        if self.provider != a.provider:
             self.provider = a.provider
-            self.picture.setPixmap(drive_pixmap(a.provider))
+            self._icon(54)
         self.name.setText(a.label)
         cache = "no cache" if a.cache_mode == "off" else f"{a.cache_mode} cache, {a.cache_max_gb} GB"
         auto = "auto-mount on" if a.auto_mount else "auto-mount off"
         self.details.setText(f"{a.provider}  ·  Drive {a.letter}:  ·  {cache}  ·  {auto}")
+        self.picture.setToolTip(f"{a.provider} - drive {a.letter}:")
         for widget, (text, kind) in ((self.cloud, CLOUD[cloud]), (self.drive, DRIVE[state])):
             if widget.text() != text:
                 widget.setText(text)
@@ -92,7 +180,6 @@ class Card(QFrame):
         self.toggle.setText("Unmount" if mounted else "Cancel" if busy else "Mount")
         self.open.setEnabled(mounted)
         self.edit.setEnabled(not (mounted or busy))
-
 
     def show_upload(self, status, mounted, cache_off):
         """status is an UploadStatus, or None when progress is not available."""
@@ -125,42 +212,108 @@ class Dashboard(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.cards = {}
+        self.theme, self.cards, self.rows, self.nav = "light", {}, {}, {}
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+        root.addWidget(self._sidebar())
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._home())
+        self.stack.addWidget(self._drives())
+        root.addWidget(self.stack, 1)
+        self.show_page(0)
+
+    # ----- building -----
+    def _sidebar(self):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(210)
+        sidebar.setFixedWidth(220)
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(12, 18, 12, 14)
+        side.setContentsMargins(14, 18, 14, 14)
+        head = QHBoxLayout()
         logo = QLabel()
-        logo.setPixmap(drive_pixmap("DriveNest", 44))
-        side.addWidget(logo)
-        side.addWidget(label("DriveNest", "brand"))
-        side.addSpacing(18)
-        for text, name in (("Import remote", "import"), ("Advanced setup", "console"),
-                           ("Settings", "settings"), ("Check for updates", "updates"),
-                           ("Open logs", "logs"), ("About", "about")):
-            side.addWidget(button(text, lambda n=name: self.action.emit(n, 0)))
+        logo.setPixmap(drive_pixmap("DriveNest", 42))
+        head.addWidget(logo)
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        names.addWidget(label("DriveNest", "brand"))
+        names.addWidget(label("All Your Clouds. One Drive.", "muted"))
+        head.addLayout(names, 1)
+        side.addLayout(head)
+        side.addSpacing(16)
+        for text, key in (("⌂   Home", "home"), ("▤   My Drives", "drives"), ("⊕   Add Storage", "add"),
+                          ("⚙   Settings", "settings"), ("ⓘ   About", "about")):
+            nav = button(text, lambda k=key: self.go(k), "nav")
+            nav.setCheckable(key in ("home", "drives"))
+            self.nav[key] = nav
+            side.addWidget(nav)
         side.addStretch()
-        side.addWidget(button("Quit", lambda: self.action.emit("quit", 0)))
-        root.addWidget(sidebar)
+        self.cache_label = label("Cache: calculating...", "muted")
+        self.cache_label.setWordWrap(True)
+        side.addWidget(self.cache_label)
+        self.clean_button = button("🧹  Clean cache", lambda: self.action.emit("clean", 0))
+        side.addWidget(self.clean_button)
+        side.addSpacing(6)
+        theme = QHBoxLayout()
+        self.theme_label = label("Light Mode")
+        self.switch = Switch()
+        self.switch.clicked.connect(lambda _=False: self.action.emit("theme", 0))
+        theme.addWidget(self.theme_label, 1)
+        theme.addWidget(self.switch)
+        side.addLayout(theme)
+        return sidebar
 
-        content = QWidget()
-        content.setObjectName("content")
-        body = QVBoxLayout(content)
-        body.setContentsMargins(24, 20, 24, 16)
-        header = QHBoxLayout()
-        titles = QVBoxLayout()
-        titles.addWidget(label("My cloud drives", "title"))
-        titles.addWidget(label("A home for all your cloud storage and drives", "muted"))
-        header.addLayout(titles, 1)
-        header.addWidget(button("+  Add cloud account", lambda: self.action.emit("add", 0), "primary"))
-        body.addLayout(header)
+    def _home(self):
+        home = page()
+        body = QVBoxLayout(home)
+        body.setContentsMargins(26, 22, 26, 16)
+        banner = QFrame()
+        banner.setObjectName("banner")
+        row = QHBoxLayout(banner)
+        text = QVBoxLayout()
+        text.addWidget(label("Welcome to DriveNest", "title"))
+        text.addWidget(label("Your cloud storage, mounted as local drives.", "muted"))
+        text.addSpacing(8)
+        add = button("+  Add Cloud Account", lambda: self.action.emit("add", 0), "primary")
+        text.addWidget(add, 0, Qt.AlignLeft)
+        row.addLayout(text, 1)
+        big = QLabel()
+        big.setPixmap(drive_pixmap("DriveNest", 110))
+        row.addWidget(big)
+        body.addWidget(banner)
+        tiles = QHBoxLayout()
+        self.tiles = {k: Tile(c, p) for k, c, p in (
+            ("connected", "Connected Accounts", "Google Drive"), ("mounted", "Mounted Drives", "Dropbox"),
+            ("cache", "Cache on this PC", "Microsoft OneDrive"), ("uploads", "Files to upload", "Box"))}
+        for tile in self.tiles.values():
+            tiles.addWidget(tile)
+        body.addLayout(tiles)
+        head = QHBoxLayout()
+        head.addWidget(label("Connected Drives", "name"))
+        head.addStretch()
+        head.addWidget(button("View all →", lambda: self.show_page(1)))
+        body.addLayout(head)
+        self.home_list = QVBoxLayout()
+        self.empty_home = label("No drives yet. Click “Add Cloud Account” to connect one.", "muted")
+        self.home_list.addWidget(self.empty_home)
+        body.addLayout(self.home_list)
+        body.addStretch()
         self.status = label(name="muted")
         self.status.setWordWrap(True)
         body.addWidget(self.status)
+        return home
+
+    def _drives(self):
+        drives = page()
+        body = QVBoxLayout(drives)
+        body.setContentsMargins(26, 22, 26, 16)
+        head = QHBoxLayout()
+        head.addWidget(label("My Drives", "title"), 1)
+        for text, key in (("Import remote", "import"), ("Advanced setup", "console"),
+                          ("Updates", "updates"), ("Open logs", "logs")):
+            head.addWidget(button(text, lambda k=key: self.action.emit(k, 0)))
+        head.addWidget(button("+  Add", lambda: self.action.emit("add", 0), "primary"))
+        body.addLayout(head)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         holder = QWidget()
@@ -168,13 +321,52 @@ class Dashboard(QWidget):
         self.list = QVBoxLayout(holder)
         self.list.setContentsMargins(0, 6, 0, 0)
         self.list.setSpacing(12)
-        self.empty = label("No drives yet. Click “Add cloud account” to connect one.", "muted")
+        self.empty = label("No drives yet. Click “Add” to connect one.", "muted")
         self.empty.setAlignment(Qt.AlignCenter)
         self.list.addWidget(self.empty)
         self.list.addStretch()
         scroll.setWidget(holder)
         body.addWidget(scroll, 1)
-        root.addWidget(content, 1)
+        return drives
+
+    # ----- navigation and theme -----
+    def go(self, key):
+        if key in ("home", "drives"):
+            self.show_page(0 if key == "home" else 1)
+        else:
+            self.action.emit(key, 0)
+
+    def show_page(self, index):
+        self.stack.setCurrentIndex(index)
+        self.nav["home"].setChecked(index == 0)
+        self.nav["drives"].setChecked(index == 1)
+
+    def set_theme(self, theme):
+        self.theme = theme
+        self.switch.setChecked(theme == "dark")
+        self.theme_label.setText("Dark Mode" if theme == "dark" else "Light Mode")
+        self.update()
+
+    def paintEvent(self, _):
+        colors = THEMES[self.theme]
+        p = QPainter(self)
+        gradient = QLinearGradient(0, 0, self.width(), self.height())
+        gradient.setColorAt(0, QColor(colors["bg1"]))
+        gradient.setColorAt(1, QColor(colors["bg2"]))
+        p.fillRect(self.rect(), gradient)
+        p.setPen(Qt.NoPen)
+        for x, y, r, color in ((0.85, 0.1, 190, "#60a5fa"), (0.3, 0.95, 230, "#c084fc")):
+            glow = QColor(color)
+            glow.setAlpha(45)
+            p.setBrush(glow)
+            p.drawEllipse(int(self.width() * x) - r, int(self.height() * y) - r, r * 2, r * 2)
+
+    # ----- data -----
+    def set_cache(self, text: str, cleaning: bool = False):
+        self.cache_label.setText(f"Cache on this PC: {text}")
+        self.tiles["cache"].value.setText(text)
+        self.clean_button.setEnabled(not cleaning)
+        self.clean_button.setText("Cleaning..." if cleaning else "🧹  Clean cache")
 
     def set_status(self, rclone: bool, winfsp: bool, encryption: str, detail: str):
         self.status.setText(f"Rclone: {'Found' if rclone else 'Missing'}   ·   "
@@ -183,20 +375,29 @@ class Dashboard(QWidget):
         self.status.setToolTip(detail)
 
     def set_rows(self, rows):
-        """Update cards in place; rows are (account, state, error, cloud, cloud_error)."""
+        """Rows are (account, state, error, cloud, cloud_error); widgets are updated in place."""
         ids = [r[0].id for r in rows]
         if ids != list(self.cards):
-            for card in self.cards.values():
-                card.hide()
-                card.deleteLater()
+            for widget in [*self.cards.values(), *self.rows.values()]:
+                widget.hide()
+                widget.deleteLater()
             self.cards = {i: Card(i, self.action.emit) for i in ids}
-            for position, card in enumerate(self.cards.values()):
-                self.list.insertWidget(position, card)
+            self.rows = {i: MiniRow(i, self.action.emit) for i in ids}
+            for position, i in enumerate(ids):
+                self.list.insertWidget(position, self.cards[i])
+                self.home_list.insertWidget(position, self.rows[i])
         self.empty.setVisible(not rows)
-        for row in rows:
-            self.cards[row[0].id].show_account(*row)
+        self.empty_home.setVisible(not rows)
+        for a, state, error, cloud, cloud_error in rows:
+            self.cards[a.id].show_account(a, state, error, cloud, cloud_error)
+            self.rows[a.id].show_account(a, state)
+        self.tiles["connected"].value.setText(str(sum(r[3] == "connected" for r in rows)))
+        self.tiles["mounted"].value.setText(str(sum(r[1] == MountState.MOUNTED for r in rows)))
 
     def set_uploads(self, rows, uploads):
+        waiting = 0
         for account, state, *_ in rows:
-            self.cards[account.id].show_upload(uploads.get(account.remote), state == MountState.MOUNTED,
-                                               account.cache_mode == "off")
+            status = uploads.get(account.remote)
+            waiting += (status.uploading + status.waiting) if status else 0
+            self.cards[account.id].show_upload(status, state == MountState.MOUNTED, account.cache_mode == "off")
+        self.tiles["uploads"].value.setText(str(waiting))

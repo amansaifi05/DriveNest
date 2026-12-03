@@ -313,3 +313,30 @@ def test_every_source_file_compiles():
     from pathlib import Path
     for path in Path("app").rglob("*.py"):
         compile(path.read_text(encoding="utf-8"), str(path), "exec")
+
+
+def _cached(root, name, record):
+    data, meta = root / "drive_a" / "vfs" / "r" / name, root / "drive_a" / "vfsMeta" / "r" / name
+    for path, text in ((data, "12345"), (meta, record)):
+        if text is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+    return data
+
+
+def test_clean_removes_only_confirmed_uploads(tmp_path):
+    from app.core.cache_manager import cache_size, clean
+    done = _cached(tmp_path, "done", '{"Dirty": false}')
+    kept = [_cached(tmp_path, "dirty", '{"Dirty": true}'), _cached(tmp_path, "nometa", None),
+            _cached(tmp_path, "broken", "{"), _cached(tmp_path, "unknown", "{}"),
+            _cached(tmp_path, "odd", '{"Dirty": 0}'), _cached(tmp_path, "list", "[]")]
+    assert cache_size(tmp_path) > 0
+    assert clean(skip={"drive_a"}, root=tmp_path).removed == 0 and done.exists()
+    result = clean(root=tmp_path)
+    assert (result.removed, result.freed, result.kept, result.errors) == (1, 5, 6, 0)
+    assert not done.exists() and all(p.exists() for p in kept)
+
+
+def test_cache_is_dropped_soon_after_use(tmp_path):
+    command = RcloneManager(None, exe=tmp_path / "r").mount_command(account(letter="G"))
+    assert command[command.index("--vfs-cache-max-age") + 1] == "1m"

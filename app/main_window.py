@@ -7,7 +7,8 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox, QStyle, QSystemTrayIcon
 
 from app import __version__
-from app.core import explorer_icons, winfsp
+from app.core import cache_manager, explorer_icons, winfsp
+from app.core.transfers import human_size
 from app.core.cloud_manager import CloudManager
 from app.core.drives import best_letter, free_letters
 from app.core.config_manager import ConfigManager
@@ -22,7 +23,7 @@ from app.ui.account_dialog import AddAccountDialog, ImportRemoteDialog, edit_acc
 from app.ui.dashboard import Dashboard
 from app.ui.icons import explorer_icon
 from app.ui.settings import SettingsDialog
-from app.ui.styles import STYLE
+from app.ui.styles import build_style
 from app.utils.paths import logs_root
 
 log = logging.getLogger(__name__)
@@ -32,6 +33,8 @@ class MainWindow(QMainWindow):
     update_result = Signal(str)
     cloud_result = Signal(str, str, str)
     upload_result = Signal(object)
+    size_result = Signal(int)
+    clean_result = Signal(object, object)
 
     def __init__(self, selftest: bool = False):
         super().__init__()
@@ -49,12 +52,17 @@ class MainWindow(QMainWindow):
         self.polling = False
         self.icon_letters = set()
         self.upload_result.connect(self.uploads_checked)
+        self.measuring = self.cleaning = False
+        self.cache_bytes = None
+        self.ticks = 0
+        self.size_result.connect(self.size_checked)
+        self.clean_result.connect(self.clean_finished)
         self.cloud_result.connect(self.cloud_checked)
         self.setWindowTitle("DriveNest")
         self.resize(1100, 700)
         self.setMinimumSize(960, 560)
-        self.setStyleSheet(STYLE)
         self.view = Dashboard()
+        self.apply_theme(self.config.get("theme", "light"))
         self.setCentralWidget(self.view)
         self.view.action.connect(self.dispatch)
         self.update_result.connect(lambda text: QMessageBox.information(self, "Updates", text))
@@ -158,6 +166,106 @@ class MainWindow(QMainWindow):
         self.refresh()
         self.sync_icons()
         self.poll_uploads()
+        if self.ticks % 5 == 0:
+            self.measure_cache()
+        self.ticks += 1
+
+    # ----- theme -----
+    def apply_theme(self, theme: str):
+        self.theme = theme if theme in ("light", "dark") else "light"
+        self.setStyleSheet(build_style(self.theme))
+        self.view.set_theme(self.theme)
+
+    def toggle_theme(self):
+        self.apply_theme("light" if self.theme == "dark" else "dark")
+        self.config.set("theme", self.theme)
+
+    # ----- cache -----
+    def measure_cache(self):
+        if self.measuring or self.cleaning:
+            return
+        self.measuring = True
+
+        def work():
+            try:
+                size = cache_manager.cache_size()
+            except OSError:
+                size = -1
+            self.size_result.emit(size)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def size_checked(self, size: int):
+        self.measuring = False
+        self.cache_bytes = None if size < 0 else size
+        if not self.cleaning:
+            self.view.set_cache("unavailable" if size < 0 else human_size(size))
+
+    def clean_cache(self):
+        if self.cleaning:
+            return
+        # Drives with unfinished (or unconfirmed) uploads are left alone.
+        pause, skip, busy = [], set(), []
+        for remote in list(self.mounts.mounts):
+            if not self.mounts.active(remote):
+                continue
+            account = self.mounts.mounts[remote].account
+            if self.mounts.state(remote) == MountState.MOUNTED and not self.mounts.unsafe_to_stop([remote]):
+                pause.append(account)
+            else:
+                skip.add(remote)
+                busy.append(account.label)
+        text = "Remove uploaded files from the cache? Files not yet uploaded will be kept."
+        if pause:
+            text += ("\n\nThese drives will disconnect briefly and then reconnect. First save and close "
+                     "any open files, and wait for copying to finish:\n" + ", ".join(a.label for a in pause))
+        if busy:
+            text += ("\n\nSkipped because they are busy or cannot be checked:\n" + ", ".join(busy))
+        if QMessageBox.question(self, "Clean cache", text, QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.No) != QMessageBox.Yes:
+            return
+        # Check again: a copy may have started while the question was open.
+        for account in list(pause):
+            if self.mounts.unsafe_to_stop([account.remote]) or not self.mounts.active(account.remote):
+                pause.remove(account)
+                skip.add(account.remote)
+        for account in pause:
+            self.mounts.unmount(account.remote)
+        self.sync_icons()
+        self.cleaning = True
+        self.view.set_cache("cleaning...", True)
+
+        def work():
+            try:
+                result = cache_manager.clean(skip)
+            except Exception as e:
+                log.exception("Cache cleanup failed")
+                result = e
+            self.clean_result.emit(result, pause)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def clean_finished(self, result, paused):
+        self.cleaning = False
+        problems = []
+        for account in paused:
+            try:
+                self.mounts.mount(account)
+            except Exception as e:
+                problems.append(f"{account.label}: {e}")
+        if isinstance(result, Exception):
+            text = f"Cleaning failed: {result}"
+        else:
+            text = f"Removed {result.removed} file(s) and freed {human_size(result.freed)}."
+            if result.kept:
+                text += f"\n{result.kept} file(s) were kept because they are not confirmed as uploaded."
+            if result.errors:
+                text += f"\n{result.errors} item(s) could not be removed."
+        if problems:
+            text += "\n\nCould not reconnect:\n" + "\n".join(problems)
+        self.measure_cache()
+        self.refresh()
+        QMessageBox.information(self, "Clean cache", text)
 
     # ----- uploads and File Explorer icons -----
     def poll_uploads(self):
@@ -218,6 +326,7 @@ class MainWindow(QMainWindow):
         handlers = {"add": self.add_account, "import": self.import_remote, "console": self.console,
                     "mount": self.mount_selected, "unmount": self.unmount_selected, "open": self.open_drive,
                     "edit": self.edit_selected, "remove": self.remove_selected, "check": self.check_selected,
+                    "clean": self.clean_cache, "theme": self.toggle_theme,
                     "settings": self.settings, "updates": self.check_updates,
                     "logs": lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(logs_root()))),
                     "about": self.about, "quit": self.quit_app}
@@ -279,6 +388,8 @@ class MainWindow(QMainWindow):
             self.check_cloud(account.remote)
 
     def mount_account(self, account):
+        if self.cleaning:
+            raise RuntimeError("Wait for cache cleaning to finish.")
         try:
             self.mounts.mount(account)
         except DriveInUse as e:
@@ -370,6 +481,9 @@ class MainWindow(QMainWindow):
             self.quit_app()
 
     def quit_app(self):
+        if self.cleaning:
+            self.notify("Wait for cache cleaning to finish.")
+            return
         if not self.confirm_stop():
             return
         self.timer.stop()
