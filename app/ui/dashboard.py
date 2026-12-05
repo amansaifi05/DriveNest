@@ -120,26 +120,14 @@ class DriveRow(QFrame):
         row.setContentsMargins(14, 10, 10, 10)
 
         self.picture, self.letter = QLabel(), label(name="name")
-        drive_col = QHBoxLayout()
-        drive_col.addWidget(self.picture)
-        drive_col.addWidget(self.letter)
-        self._fit(drive_col, COLUMNS[0][1])
-        row.addLayout(drive_col)
+        row.addWidget(self._column(COLUMNS[0][1], self.picture, self.letter))
 
         self.provider_icon, self.provider_name = QLabel(), label()
-        provider_col = QHBoxLayout()
-        provider_col.addWidget(self.provider_icon)
-        provider_col.addWidget(self.provider_name)
-        self._fit(provider_col, COLUMNS[1][1])
-        row.addLayout(provider_col)
+        row.addWidget(self._column(COLUMNS[1][1], self.provider_icon, self.provider_name))
 
         self.dot, self.status_text = QLabel(), label()
         self.dot.setFixedSize(10, 10)
-        status_col = QHBoxLayout()
-        status_col.addWidget(self.dot)
-        status_col.addWidget(self.status_text)
-        self._fit(status_col, COLUMNS[2][1])
-        row.addLayout(status_col)
+        row.addWidget(self._column(COLUMNS[2][1], self.dot, self.status_text))
 
         self.used = label(name="muted")
         self.used.setFixedWidth(COLUMNS[3][1])
@@ -166,10 +154,15 @@ class DriveRow(QFrame):
         row.addWidget(self.menu_button)
 
     @staticmethod
-    def _fit(layout, width):
+    def _column(width, *widgets):
+        """A fixed-width strip holding one or two widgets, so columns line up under the header."""
         holder = QWidget()
-        holder.setLayout(layout)
+        layout = QHBoxLayout(holder)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for widget in widgets:
+            layout.addWidget(widget)
         holder.setFixedWidth(width)
+        return holder
 
     def show_account(self, a, state, usage):
         if getattr(self, "provider", None) != a.provider:
