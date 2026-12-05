@@ -1,7 +1,8 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QRadialGradient, QPainter
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
-                               QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+                               QMenu, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from app.core.transfers import describe, human_size
 from app.models.mount import MountState
@@ -13,6 +14,20 @@ CLOUD = {"checking": ("Checking cloud...", "wait"), "connected": ("● Connected
 DRIVE = {MountState.STOPPED: ("Unmounted", "off"), MountState.STARTING: ("Mounting...", "wait"),
          MountState.MOUNTED: ("Mounted", "good"), MountState.RETRYING: ("Retrying...", "wait"),
          MountState.FAILED: ("Mount failed", "bad")}
+DOT = {"good": "#22c55e", "bad": "#ef4444", "wait": "#f59e0b", "off": "#94a3b8"}
+COLUMNS = (("Drive", 60), ("Provider", 170), ("Status", 110), ("Used Space", 140))
+
+
+def icon_button(text, tip, on_click):
+    widget = QPushButton(text)
+    widget.setToolTip(tip)
+    widget.setCursor(Qt.PointingHandCursor)
+    widget.setFixedSize(30, 30)
+    widget.setStyleSheet("QPushButton{border:0;background:transparent;font-size:13pt;}"
+                         "QPushButton:hover{background:rgba(120,140,200,60);border-radius:8px;}"
+                         "QPushButton:disabled{color:rgba(130,140,160,120);}")
+    widget.clicked.connect(lambda _=False: on_click())
+    return widget
 
 
 def label(text="", name=""):
@@ -82,37 +97,98 @@ class Tile(QFrame):
         row.addLayout(column, 1)
 
 
-class MiniRow(QFrame):
-    """One line on the Home page."""
+def table_header():
+    """Column captions above the drive table, so rows line up under a label."""
+    row = QHBoxLayout()
+    row.setContentsMargins(14, 0, 14, 2)
+    for caption, width in COLUMNS:
+        head = label(caption, "muted")
+        head.setFixedWidth(width)
+        row.addWidget(head)
+    row.addWidget(label("Actions", "muted"), 1)
+    return row
+
+
+class DriveRow(QFrame):
+    """One row of the Connected Drives table: Drive | Provider | Status | Used Space | Actions."""
 
     def __init__(self, account_id, emit):
         super().__init__()
         self.setObjectName("row")
         self.emit, self.account_id, self.action = emit, account_id, "mount"
         row = QHBoxLayout(self)
-        self.picture, self.letter, self.name = QLabel(), label(name="name"), label()
-        self.badge = QLabel()
-        self.toggle = button("Mount", lambda: self.emit(self.action, self.account_id))
-        for widget in (self.picture, self.letter):
-            row.addWidget(widget)
-        row.addWidget(self.name, 1)
-        row.addWidget(self.badge)
-        row.addWidget(self.toggle)
-        row.addWidget(button("Open", lambda: self.emit("open", self.account_id)))
+        row.setContentsMargins(14, 10, 10, 10)
 
-    def show_account(self, a, state):
+        self.picture, self.letter = QLabel(), label(name="name")
+        drive_col = QHBoxLayout()
+        drive_col.addWidget(self.picture)
+        drive_col.addWidget(self.letter)
+        self._fit(drive_col, COLUMNS[0][1])
+        row.addLayout(drive_col)
+
+        self.provider_icon, self.provider_name = QLabel(), label()
+        provider_col = QHBoxLayout()
+        provider_col.addWidget(self.provider_icon)
+        provider_col.addWidget(self.provider_name)
+        self._fit(provider_col, COLUMNS[1][1])
+        row.addLayout(provider_col)
+
+        self.dot, self.status_text = QLabel(), label()
+        self.dot.setFixedSize(10, 10)
+        status_col = QHBoxLayout()
+        status_col.addWidget(self.dot)
+        status_col.addWidget(self.status_text)
+        self._fit(status_col, COLUMNS[2][1])
+        row.addLayout(status_col)
+
+        self.used = label(name="muted")
+        self.used.setFixedWidth(COLUMNS[3][1])
+        row.addWidget(self.used)
+
+        row.addStretch(1)
+        self.open_button = icon_button("📂", "Open drive", lambda: self.emit("open", self.account_id))
+        row.addWidget(self.open_button)
+        self.menu_button = QToolButton()
+        self.menu_button.setText("⋯")
+        self.menu_button.setCursor(Qt.PointingHandCursor)
+        self.menu_button.setFixedSize(30, 30)
+        self.menu_button.setPopupMode(QToolButton.InstantPopup)
+        self.menu_button.setStyleSheet("QToolButton{border:0;background:transparent;font-size:14pt;}"
+                                       "QToolButton::menu-indicator{width:0;}"
+                                       "QToolButton:hover{background:rgba(120,140,200,60);border-radius:8px;}")
+        menu = QMenu(self.menu_button)
+        self.act_toggle = menu.addAction("Mount", lambda: self.emit(self.action, self.account_id))
+        self.act_check = menu.addAction("Check connection", lambda: self.emit("check", self.account_id))
+        self.act_edit = menu.addAction("Edit", lambda: self.emit("edit", self.account_id))
+        menu.addSeparator()
+        self.act_remove = menu.addAction("Remove", lambda: self.emit("remove", self.account_id))
+        self.menu_button.setMenu(menu)
+        row.addWidget(self.menu_button)
+
+    @staticmethod
+    def _fit(layout, width):
+        holder = QWidget()
+        holder.setLayout(layout)
+        holder.setFixedWidth(width)
+
+    def show_account(self, a, state, usage):
         if getattr(self, "provider", None) != a.provider:
             self.provider = a.provider
-            self.picture.setPixmap(drive_pixmap(a.provider, 30))
+            self.picture.setPixmap(drive_pixmap(a.provider, 22))
+            self.provider_icon.setPixmap(drive_pixmap(a.provider, 22))
         self.letter.setText(f"{a.letter}:")
-        self.name.setText(f"{a.label}  ·  {a.provider}")
+        self.provider_name.setText(a.provider)
         text, kind = DRIVE[state]
-        if self.badge.text() != text:
-            self.badge.setText(text)
-            self.badge.setStyleSheet(badge_style(kind))
+        self.dot.setStyleSheet(f"background:{DOT[kind]}; border-radius:5px;")
+        self.status_text.setText(text)
+        used, total = usage if usage else (None, None)
+        self.used.setText(f"{human_size(used)} / {human_size(total)}" if used is not None and total
+                          else "—")
         live = state in (MountState.MOUNTED, MountState.STARTING, MountState.RETRYING)
         self.action = "unmount" if live else "mount"
-        self.toggle.setText("Unmount" if live else "Mount")
+        self.act_toggle.setText("Unmount" if live else "Mount")
+        self.open_button.setEnabled(state == MountState.MOUNTED)
+        self.act_edit.setEnabled(state not in (MountState.STARTING, MountState.RETRYING, MountState.MOUNTED))
 
 
 class Card(QFrame):
@@ -308,10 +384,19 @@ class Dashboard(QWidget):
         head.addStretch()
         head.addWidget(button("View all →", lambda: self.show_page(1)))
         body.addLayout(head)
+        table = QFrame()
+        table.setObjectName("card")
+        glass(table, blur=22, y=6)
+        table_body = QVBoxLayout(table)
+        table_body.setContentsMargins(4, 10, 4, 6)
+        table_body.addLayout(table_header())
         self.home_list = QVBoxLayout()
+        self.home_list.setSpacing(0)
         self.empty_home = label("No drives yet. Click “Add Cloud Account” to connect one.", "muted")
+        self.empty_home.setContentsMargins(14, 10, 14, 10)
         self.home_list.addWidget(self.empty_home)
-        body.addLayout(self.home_list)
+        table_body.addLayout(self.home_list)
+        body.addWidget(table)
         body.addStretch()
         self.status = label(name="muted")
         self.status.setWordWrap(True)
@@ -410,15 +495,15 @@ class Dashboard(QWidget):
                 widget.hide()
                 widget.deleteLater()
             self.cards = {i: Card(i, self.action.emit) for i in ids}
-            self.rows = {i: MiniRow(i, self.action.emit) for i in ids}
+            self.rows = {i: DriveRow(i, self.action.emit) for i in ids}
             for position, i in enumerate(ids):
                 self.list.insertWidget(position, self.cards[i])
                 self.home_list.insertWidget(position, self.rows[i])
         self.empty.setVisible(not rows)
         self.empty_home.setVisible(not rows)
-        for a, state, error, cloud, cloud_error in rows:
+        for a, state, error, cloud, cloud_error, usage in rows:
             self.cards[a.id].show_account(a, state, error, cloud, cloud_error)
-            self.rows[a.id].show_account(a, state)
+            self.rows[a.id].show_account(a, state, usage)
         self.tiles["connected"].value.setText(str(sum(r[3] == "connected" for r in rows)))
         self.tiles["mounted"].value.setText(str(sum(r[1] == MountState.MOUNTED for r in rows)))
 

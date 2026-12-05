@@ -21,10 +21,12 @@ def save_preview(window, path: str) -> None:
     window.timer.stop()
     window.view.set_status(True, True, "On", "")
     window.view.set_rows([
-        (Account("a", "Google Drive", "Personal photos", "G", id=1), MountState.MOUNTED, "", "connected", ""),
-        (Account("b", "Microsoft OneDrive", "Work files", "H", id=2), MountState.STOPPED, "", "connected", ""),
+        (Account("a", "Google Drive", "Personal photos", "G", id=1), MountState.MOUNTED, "", "connected", "",
+         (2_400_000_000, 16_106_127_360)),
+        (Account("b", "Microsoft OneDrive", "Work files", "H", id=2), MountState.STOPPED, "", "connected", "",
+         (1_800_000_000, 5_368_709_120)),
         (Account("c", "Dropbox", "Old account", "I", id=3), MountState.FAILED,
-         "I: is already used by another drive on this PC.", "disconnected", "")])
+         "I: is already used by another drive on this PC.", "disconnected", "", (None, None))])
     from app.core.transfers import UploadStatus
     window.view.set_uploads([(Account("a", "Google Drive", "p", "G", id=1), MountState.MOUNTED)],
                             {"a": UploadStatus((("Photos/IMG_001.jpg", 62), ("Videos/trip.mp4", None)),

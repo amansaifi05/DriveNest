@@ -143,14 +143,18 @@ class CloudManager:
         self.rclone.run("lsd", f"{remote}:", "--max-depth", "1", "--retries", "1",
                         "--low-level-retries", "2", "--contimeout", "15s", timeout=60)
 
-    def quota(self, remote: str) -> int | None:
-        """Total storage quota in bytes, if this provider reports one. None if unknown."""
+    def usage(self, remote: str) -> tuple:
+        """(used, total) bytes this provider reports, each None if it doesn't report that figure."""
         try:
             data = json.loads(self.rclone.run("about", f"{remote}:", "--json", timeout=20))
         except Exception:
-            return None
-        total = data.get("total")
-        return int(total) if isinstance(total, (int, float)) and total > 0 else None
+            return None, None
+
+        def number(key, minimum):
+            value = data.get(key)
+            return int(value) if isinstance(value, (int, float)) and value >= minimum else None
+
+        return number("used", 0), number("total", 1)
 
     def unimported_remotes(self) -> list[str]:
         known = {a.remote for a in self.config.accounts()}

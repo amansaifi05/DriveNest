@@ -154,7 +154,7 @@ class MainWindow(QMainWindow):
                 self.cloud_result.emit(remote, "connected", "")
             except Exception as e:
                 self.cloud_result.emit(remote, "disconnected", str(e)[-500:] or type(e).__name__)
-            self.quota_result.emit(remote, self.cloud.quota(remote))
+            self.quota_result.emit(remote, self.cloud.usage(remote))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -162,8 +162,8 @@ class MainWindow(QMainWindow):
         self.cloud_states[remote] = (state, error)
         self.refresh()
 
-    def quota_checked(self, remote: str, total):
-        self.quotas[remote] = total
+    def quota_checked(self, remote: str, usage):
+        self.quotas[remote] = usage  # (used, total), either may be None
         self.refresh()
 
     # ----- state -----
@@ -324,13 +324,14 @@ class MainWindow(QMainWindow):
                       "On" if self.security.is_encrypted() else "Not yet enabled")
         self.view.set_status(self.rclone.exe.exists(), winfsp.installed(), encryption, self.security_error)
         rows = [(a, self.mounts.state(a.remote), self.mounts.error(a.remote),
-                 *self.cloud_states.get(a.remote, ("checking", "")))
+                 *self.cloud_states.get(a.remote, ("checking", "")),
+                 self.quotas.get(a.remote, (None, None)))
                 for a in self.config.accounts()]
         self.view.set_rows(rows)
         self.view.set_uploads(rows, self.uploads)
-        values = [self.quotas.get(a.remote) for a in self.config.accounts()]
-        known = [v for v in values if v]
-        self.view.set_storage(sum(known) if known else None, sum(1 for v in values if v is None))
+        totals = [self.quotas.get(a.remote, (None, None))[1] for a in self.config.accounts()]
+        known = [v for v in totals if v]
+        self.view.set_storage(sum(known) if known else None, sum(1 for v in totals if v is None))
 
     def dispatch(self, name: str, account_id: int = 0):
         self.current_id = account_id

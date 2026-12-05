@@ -343,18 +343,19 @@ def test_cache_is_dropped_soon_after_use(tmp_path):
 
 
 @pytest.mark.parametrize("payload,expected", [
-    ('{"total": 16106127360, "used": 1000}', 16106127360),
-    ('{"used": 1000}', None), ("not json", None), ('{"total": 0}', None), ('{"total": "x"}', None)])
-def test_quota_parses_total_or_none(payload, expected):
+    ('{"total": 16106127360, "used": 2400000000}', (2400000000, 16106127360)),
+    ('{"used": 1000}', (1000, None)), ("not json", (None, None)),
+    ('{"total": 0, "used": -1}', (None, None)), ('{"total": "x", "used": null}', (None, None))])
+def test_usage_parses_used_and_total_or_none(payload, expected):
     from app.core.cloud_manager import CloudManager
     rclone = SimpleNamespace(run=lambda *a, **k: payload)
-    assert CloudManager(None, rclone, None).quota("gdrive") == expected
+    assert CloudManager(None, rclone, None).usage("gdrive") == expected
 
 
-def test_quota_swallows_unsupported_backend():
+def test_usage_swallows_unsupported_backend():
     from app.core.cloud_manager import CloudManager
 
     def boom(*a, **k):
         raise RuntimeError("about is not supported by this backend")
 
-    assert CloudManager(None, SimpleNamespace(run=boom), None).quota("s3") is None
+    assert CloudManager(None, SimpleNamespace(run=boom), None).usage("s3") == (None, None)
